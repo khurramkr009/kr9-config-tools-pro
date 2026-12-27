@@ -25,23 +25,31 @@ class WifiConnectionSummary {
 }
 
 class UniversalDiscoveryService {
-  static const String bridgeBaseUrl = 'http://127.0.0.1:49152';
+  static const List<String> bridgeUrls = [
+    'http://localhost:49152',
+    'http://127.0.0.1:49152',
+  ];
   static const List<int> targetTcpPorts = [80, 443, 554, 8000, 37777, 34567, 8080];
   Map<String, dynamic>? _lastScanCache;
 
-  Future<Map<String, dynamic>> _fetchFromBridge() async {
-    final resp = await http
-        .get(Uri.parse('$bridgeBaseUrl/scan'))
-        .timeout(const Duration(seconds: 20));
-    final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
-    _lastScanCache = decoded;
-    return decoded;
+  Future<Map<String, dynamic>> _fetchFromBridge(String path) async {
+    for (final base in bridgeUrls) {
+      try {
+        final resp = await http
+            .get(Uri.parse('$base$path'))
+            .timeout(const Duration(seconds: 15));
+        if (resp.statusCode == 200) {
+          return jsonDecode(resp.body) as Map<String, dynamic>;
+        }
+      } catch (_) {}
+    }
+    throw Exception('Bridge unreachable');
   }
 
   Future<WifiConnectionSummary> getCurrentWifiDetails() async {
     if (kIsWeb) {
       try {
-        final data = await _fetchFromBridge();
+        final data = await _fetchFromBridge('/status');
         return WifiConnectionSummary(
           wifiName: data['wifiName']?.toString() ?? 'Connected Wi-Fi',
           myIp: data['myIp']?.toString() ?? 'Unknown',
@@ -52,7 +60,7 @@ class UniversalDiscoveryService {
         );
       } catch (_) {
         return WifiConnectionSummary(
-          wifiName: 'Bridge Offline — Run ./start_chrome.sh',
+          wifiName: 'Bridge Offline — Allow Chrome Local Network Permission',
           myIp: '127.0.0.1',
           gatewayIp: 'Disconnected',
           subnetMask: '255.255.255.0',
@@ -62,7 +70,6 @@ class UniversalDiscoveryService {
       }
     }
 
-    // Native Android / iOS / macOS / Windows Direct Wi-Fi Info
     String wifiName = 'Mobile Wi-Fi';
     String myIp = 'Unknown';
     String gateway = 'Unknown';
@@ -95,8 +102,8 @@ class UniversalDiscoveryService {
   }) async* {
     if (kIsWeb) {
       try {
-        final data = _lastScanCache ?? await _fetchFromBridge();
-        _lastScanCache = null;
+        final data = await _fetchFromBridge('/scan');
+        _lastScanCache = data;
         final list = (data['devices'] as List<dynamic>? ?? []);
         for (final item in list) {
           final m = item as Map<String, dynamic>;
@@ -120,7 +127,6 @@ class UniversalDiscoveryService {
       return;
     }
 
-    // Native Android / Mobile Direct Subnet Scanner (1..254) + Brand UDP
     final wifi = await getCurrentWifiDetails();
     final seenIps = <String>{};
     if (!wifi.myIp.contains('.')) return;
@@ -132,9 +138,9 @@ class UniversalDiscoveryService {
       yield DiscoveredDevice(
         id: wifi.myIp,
         ip: wifi.myIp,
-        mac: 'THIS-MOBILE',
-        hostName: 'This Phone (Scanner)',
-        brand: 'Android / Mobile',
+        mac: 'THIS-DEVICE',
+        hostName: 'This Device (Scanner)',
+        brand: 'Local Host',
         model: wifi.wifiName,
         deviceType: 'Client',
         discoveryProtocol: 'Local Wi-Fi',
@@ -143,7 +149,6 @@ class UniversalDiscoveryService {
       );
     }
 
-    // Fast TCP + ICMP Reachability Scan across 1..254
     const batchSize = 32;
     for (int s = 1; s <= 254; s += batchSize) {
       final futures = <Future<DiscoveredDevice?>>[];
@@ -155,9 +160,7 @@ class UniversalDiscoveryService {
       }
       final results = await Future.wait(futures);
       for (final d in results) {
-        if (d != null && seenIps.add(d.ip)) {
-          yield d;
-        }
+        if (d != null && seenIps.add(d.ip)) yield d;
       }
     }
   }
@@ -166,12 +169,11 @@ class UniversalDiscoveryService {
     final open = <int>[];
     await Future.wait(targetTcpPorts.map((port) async {
       try {
-        final s = await Socket.connect(ip, port, timeout: const Duration(milliseconds: 220));
+        final s = await Socket.connect(ip, port, timeout: const Duration(milliseconds: 200));
         open.add(port);
         s.destroy();
       } catch (_) {}
     }));
-
     bool reachable = open.isNotEmpty;
     if (!reachable) {
       try {
@@ -179,28 +181,19 @@ class UniversalDiscoveryService {
         reachable = p.exitCode == 0;
       } catch (_) {}
     }
-
     if (!reachable) return null;
     open.sort();
-
     final isModem = ip == gatewayIp;
-    final isHik = open.contains(8000);
-    final isDahua = open.contains(37777);
-    final isCam = isHik || isDahua || open.contains(554) || open.contains(34567);
-
-    final brand = isModem
-        ? 'Wi-Fi Modem / Router'
-        : (isHik ? 'Hikvision / EZVIZ' : (isDahua ? 'Dahua' : (isCam ? 'ONVIF / XMeye' : 'Wi-Fi Client')));
-
+    final isCam = open.contains(8000) || open.contains(37777) || open.contains(554);
     final dev = DiscoveredDevice(
       id: ip,
       ip: ip,
       mac: 'NET-${ip.split('.').last.padLeft(2, '0')}:KR9',
-      hostName: isModem ? 'Main Router ($ip)' : (isCam ? 'CCTV-$ip' : 'Mobile/PC-$ip'),
-      brand: brand,
-      model: isModem ? 'Gateway' : (isCam ? 'IP Camera / NVR' : 'Connected Device'),
+      hostName: isModem ? 'Main Router ($ip)' : (isCam ? 'CCTV-$ip' : 'Client-$ip'),
+      brand: isModem ? 'Wi-Fi Modem / Router' : (open.contains(8000) ? 'Hikvision' : (open.contains(37777) ? 'Dahua' : 'Wi-Fi Client')),
+      model: isModem ? 'Gateway' : (isCam ? 'IP Camera / NVR' : 'Device'),
       deviceType: isModem ? 'Router' : (isCam ? 'IPC' : 'Client'),
-      discoveryProtocol: 'Mobile Subnet + TCP',
+      discoveryProtocol: 'Direct Subnet Scan',
       openPorts: open,
       gateway: gatewayIp,
     );
