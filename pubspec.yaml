@@ -18,6 +18,8 @@ dependencies:
 
   material_ui: any
   camera: ^0.12.2
+  flutter_localizations:
+    sdk: flutter
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'models/discovered_device.dart';
 import 'services/universal_discovery_service.dart';
@@ -21,8 +22,17 @@ class KR9ConfigToolsProApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'KR9 Config Tools Pro v4.1',
+      title: 'KR9 Config Tools Pro v4.1.1',
       debugShowCheckedModeBanner: false,
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [
+        Locale('en', 'US'),
+        Locale('ar', 'SA'),
+      ],
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: const Color(0xFF0E1320),
         colorScheme: const ColorScheme.dark(
@@ -43,7 +53,7 @@ class MainDashboardShell extends StatefulWidget {
 }
 
 class _MainDashboardShellState extends State<MainDashboardShell> {
-  int _selectedIndex = 1; // Open on Advanced IP Scanner by default
+  int _selectedIndex = 1;
   final _discoveryService = UniversalDiscoveryService();
   final _updateService = OnlineUpdateService();
   final List<DiscoveredDevice> _devices = [];
@@ -125,7 +135,7 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
           children: [
             Icon(Icons.security, color: Color(0xFF00D2FF)),
             SizedBox(width: 10),
-            Text('KR9 Config Tools Pro v4.1 — Advanced IP Scanner, Speedometer & CameraView',
+            Text('KR9 Config Tools Pro v4.1.1 — Advanced IP Scanner, Speedometer & CameraView',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           ],
         ),
@@ -145,38 +155,41 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
           ),
         ],
       ),
-      body: Row(
-        children: [
-          NavigationRail(
-            backgroundColor: const Color(0xFF141B2D),
-            selectedIndex: _selectedIndex,
-            onDestinationSelected: (i) => setState(() => _selectedIndex = i),
-            labelType: NavigationRailLabelType.all,
-            destinations: navItems,
-          ),
-          const VerticalDivider(width: 1),
-          Expanded(
-            child: IndexedStack(
-              index: _selectedIndex,
-              children: [
-                _buildToolBoxHome(),
-                AdvancedIpScannerScreen(
-                  initialDevices: _devices,
-                  wifiSummary: _wifiSummary,
-                  onTriggerRefresh: _loadWifiAndScan,
-                  onOpenCamera: (_) => setState(() => _selectedIndex = 2),
-                ),
-                CameraViewScreen(discoveredDevices: _devices),
-                _buildLiveViewTab(),
-                _buildPasswordResetTab(),
-                const CableDiagnosticsScreen(),
-                const WifiSpeedScreen(),
-                const SmartLightingScreen(),
-                _buildCloudPortalTab(),
-              ],
+      body: Material(
+        color: const Color(0xFF0E1320),
+        child: Row(
+          children: [
+            NavigationRail(
+              backgroundColor: const Color(0xFF141B2D),
+              selectedIndex: _selectedIndex,
+              onDestinationSelected: (i) => setState(() => _selectedIndex = i),
+              labelType: NavigationRailLabelType.all,
+              destinations: navItems,
             ),
-          ),
-        ],
+            const VerticalDivider(width: 1),
+            Expanded(
+              child: IndexedStack(
+                index: _selectedIndex,
+                children: [
+                  _buildToolBoxHome(),
+                  AdvancedIpScannerScreen(
+                    initialDevices: _devices,
+                    wifiSummary: _wifiSummary,
+                    onTriggerRefresh: _loadWifiAndScan,
+                    onOpenCamera: (_) => setState(() => _selectedIndex = 2),
+                  ),
+                  CameraViewScreen(discoveredDevices: _devices),
+                  _buildLiveViewTab(),
+                  _buildPasswordResetTab(),
+                  const CableDiagnosticsScreen(),
+                  const WifiSpeedScreen(),
+                  const SmartLightingScreen(),
+                  _buildCloudPortalTab(),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
