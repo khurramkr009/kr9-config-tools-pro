@@ -22,16 +22,14 @@ class KR9ConfigToolsProApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'KR9 Config Tools Pro v4.2',
+      title: 'KR9 Multifunction CCTV Tester v4.5',
       debugShowCheckedModeBanner: false,
       localizationsDelegates: const [
         DefaultMaterialLocalizations.delegate,
         DefaultWidgetsLocalizations.delegate,
         DefaultCupertinoLocalizations.delegate,
       ],
-      supportedLocales: const [
-        Locale('en', 'US'),
-      ],
+      supportedLocales: const [Locale('en', 'US')],
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: const Color(0xFF0E1320),
         colorScheme: const ColorScheme.dark(
@@ -52,13 +50,13 @@ class MainDashboardShell extends StatefulWidget {
 }
 
 class _MainDashboardShellState extends State<MainDashboardShell> {
-  int _selectedIndex = 1;
+  int _selectedIndex = 0; // Open on Multifunction CCTV Tester Home Grid
   final _discoveryService = UniversalDiscoveryService();
   final _updateService = OnlineUpdateService();
   final List<DiscoveredDevice> _devices = [];
   WifiConnectionSummary? _wifiSummary;
-  bool _isScanning = false;
   DiscoveredDevice? _selectedDevice;
+  bool _torchWhiteScreenOn = false;
 
   int _cameraCount = 8;
   int _days = 30;
@@ -78,7 +76,6 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
 
   Future<void> _runScan() async {
     setState(() {
-      _isScanning = true;
       _devices.clear();
       _selectedDevice = null;
     });
@@ -93,7 +90,6 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
         _selectedDevice ??= dev;
       });
     }
-    if (mounted) setState(() => _isScanning = false);
   }
 
   Future<void> _checkOnlineUpdateDialog() async {
@@ -102,9 +98,7 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: Text(info.hasUpdate
-            ? 'New Update Available: v${info.latestVersion}'
-            : 'KR9 Config Tools Pro v${info.currentVersion}'),
+        title: Text('KR9 Multifunction CCTV Tester v${info.currentVersion}'),
         content: Text(info.releaseNotes),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
@@ -115,16 +109,39 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
 
   @override
   Widget build(BuildContext context) {
+    if (_torchWhiteScreenOn) {
+      return Scaffold(
+        backgroundColor: Colors.white,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.flashlight_on, size: 80, color: Colors.amber),
+              const SizedBox(height: 16),
+              const Text('MAX LED SCREEN TORCH ACTIVE',
+                  style: TextStyle(color: Colors.black, fontSize: 22, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 20),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.black, foregroundColor: Colors.white),
+                onPressed: () => setState(() => _torchWhiteScreenOn = false),
+                icon: const Icon(Icons.close),
+                label: const Text('Turn Off Flashlight'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     const navItems = [
-      NavigationRailDestination(icon: Icon(Icons.dashboard), label: Text('ToolBox')),
-      NavigationRailDestination(icon: Icon(Icons.radar), label: Text('Adv IP Scan')),
-      NavigationRailDestination(icon: Icon(Icons.video_camera_back), label: Text('CameraView')),
-      NavigationRailDestination(icon: Icon(Icons.grid_view), label: Text('Multi-Grid')),
-      NavigationRailDestination(icon: Icon(Icons.lock_reset), label: Text('SADP Reset')),
-      NavigationRailDestination(icon: Icon(Icons.cable), label: Text('Cable & Light')),
+      NavigationRailDestination(icon: Icon(Icons.dashboard), label: Text('Tester Home')),
+      NavigationRailDestination(icon: Icon(Icons.radar), label: Text('IPC Test Pro')),
+      NavigationRailDestination(icon: Icon(Icons.video_camera_back), label: Text('Auto HD / IP')),
+      NavigationRailDestination(icon: Icon(Icons.cable), label: Text('Cable & Wire')),
       NavigationRailDestination(icon: Icon(Icons.speed), label: Text('Speedometer')),
+      NavigationRailDestination(icon: Icon(Icons.lock_reset), label: Text('SADP Reset')),
       NavigationRailDestination(icon: Icon(Icons.lightbulb), label: Text('Smart KNX')),
-      NavigationRailDestination(icon: Icon(Icons.cloud_sync), label: Text('Cloud Portal')),
+      NavigationRailDestination(icon: Icon(Icons.cloud_sync), label: Text('File / Cloud')),
     ];
 
     return Scaffold(
@@ -132,23 +149,28 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
         backgroundColor: const Color(0xFF141B2D),
         title: const Row(
           children: [
-            Icon(Icons.security, color: Color(0xFF00D2FF)),
+            Icon(Icons.security, color: Colors.amberAccent),
             SizedBox(width: 10),
-            Text('KR9 Config Tools Pro v4.2 — All-in-One Network, CameraView & Cable Suite',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            Text('KR9 Multifunction CCTV Tester Pro v4.5 — IPC, Auto HD, TDR & Digital Wire Receiver',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Built-in LED Flashlight / Torch',
+            icon: const Icon(Icons.flashlight_on, color: Colors.amberAccent),
+            onPressed: () => setState(() => _torchWhiteScreenOn = true),
+          ),
           TextButton.icon(
             onPressed: _checkOnlineUpdateDialog,
             icon: const Icon(Icons.system_update, color: Colors.cyanAccent, size: 18),
-            label: const Text('Check Update', style: TextStyle(color: Colors.cyanAccent)),
+            label: const Text('Update', style: TextStyle(color: Colors.cyanAccent)),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Chip(
               backgroundColor: Colors.green.withOpacity(0.2),
-              label: Text('${_devices.length} Alive IPs',
+              label: Text('${_devices.length} Alive',
                   style: const TextStyle(color: Colors.greenAccent)),
             ),
           ),
@@ -177,7 +199,7 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
                 child: IndexedStack(
                   index: _selectedIndex,
                   children: [
-                    _buildToolBoxHome(),
+                    _buildMultifunctionTesterHome(),
                     AdvancedIpScannerScreen(
                       initialDevices: _devices,
                       wifiSummary: _wifiSummary,
@@ -185,10 +207,9 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
                       onOpenCamera: (_) => setState(() => _selectedIndex = 2),
                     ),
                     CameraViewScreen(discoveredDevices: _devices),
-                    _buildLiveViewTab(),
-                    _buildPasswordResetTab(),
                     const CableDiagnosticsScreen(),
                     const WifiSpeedScreen(),
+                    _buildPasswordResetTab(),
                     const SmartLightingScreen(),
                     _buildCloudPortalTab(),
                   ],
@@ -201,7 +222,8 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
     );
   }
 
-  Widget _buildToolBoxHome() {
+  // Exact Multifunction CCTV Tester Dashboard Tiles (matching your photo!)
+  Widget _buildMultifunctionTesterHome() {
     final totalTb = ((_cameraCount * _bitrateKbps * 3600 * 24 * _days) /
             (8 * 1024 * 1024 * 1024))
         .toStringAsFixed(2);
@@ -211,29 +233,33 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('KR9 Unified Security, Advanced IP Scanner & Speedometer Suite',
+          const Text('Multifunction CCTV Tester — All-in-One Field Suite',
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
           const SizedBox(height: 16),
           Wrap(
             spacing: 14,
             runSpacing: 14,
             children: [
-              _toolTile('Advanced IP Scanner', '1..254 Full Subnet Grid, MAC, WoL & Ports',
-                  Icons.radar, Colors.cyan, () => setState(() => _selectedIndex = 1)),
-              _toolTile('CameraView (Analog + IP)', 'BNC USB Capture Adapter & IP RTSP Tester',
-                  Icons.video_camera_back, Colors.tealAccent, () => setState(() => _selectedIndex = 2)),
-              _toolTile('Cable & 1-8 Pin Light', 'RJ45 1-8 Pin LED Sequencer & Fiber VFL',
-                  Icons.cable, Colors.amber, () => setState(() => _selectedIndex = 5)),
-              _toolTile('Speedometer & Wi-Fi', 'Live Needle Speed Gauge & Router Distance',
-                  Icons.speed, Colors.lightBlueAccent, () => setState(() => _selectedIndex = 6)),
-              _toolTile('Multi-Grid Matrix', '4-Channel Live Camera Overview',
-                  Icons.grid_view, Colors.green, () => setState(() => _selectedIndex = 3)),
-              _toolTile('SADP Password Reset', 'QR / XML Key Export & Activation',
-                  Icons.lock_reset, Colors.orange, () => setState(() => _selectedIndex = 4)),
-              _toolTile('Smart Lighting & KNX', 'DALI-2, KNX Group Addresses & Scenes',
-                  Icons.lightbulb, Colors.yellowAccent, () => setState(() => _selectedIndex = 7)),
-              _toolTile('Partner Cloud Portal', 'Brandcity Company & P2P Serial Sync',
-                  Icons.cloud_done, Colors.purpleAccent, () => setState(() => _selectedIndex = 8)),
+              _testerTile('IPC Test Pro', 'Hikvision / Dahua / ONVIF Scan & IP Config',
+                  Icons.radar, const Color(0xFF4CAF50), () => setState(() => _selectedIndex = 1)),
+              _testerTile('Auto HD (TVI/CVI/AHD)', 'Auto-Detect 8MP AHD / HD-TVI / HD-CVI BNC',
+                  Icons.hd, const Color(0xFF2196F3), () => setState(() => _selectedIndex = 2)),
+              _testerTile('Network & Cable Tester', 'Digital Wire Receiver 1–8+G, TDR & Fiber VFL',
+                  Icons.cable, const Color(0xFF9C27B0), () => setState(() => _selectedIndex = 3)),
+              _testerTile('IP Camera Test', 'RTSP Live Stream, Main/Sub & Credentials',
+                  Icons.videocam, const Color(0xFF388E3C), () => setState(() => _selectedIndex = 2)),
+              _testerTile('CVBS & HD Camera', 'Analog BNC USB Capture & Focus Grid',
+                  Icons.settings_input_composite, const Color(0xFF1976D2), () => setState(() => _selectedIndex = 2)),
+              _testerTile('Speedometer & Wi-Fi', 'Live Needle Speed Test & Router Distance',
+                  Icons.speed, const Color(0xFF00ACC1), () => setState(() => _selectedIndex = 4)),
+              _testerTile('SADP & Password Reset', 'Camera Activation & QR Reset Key',
+                  Icons.lock_reset, const Color(0xFFE65100), () => setState(() => _selectedIndex = 5)),
+              _testerTile('Smart Lighting / KNX', 'DALI-2, KNX Dimmers & Perimeter Lights',
+                  Icons.lightbulb, const Color(0xFFFBC02D), () => setState(() => _selectedIndex = 6)),
+              _testerTile('File Explorer & Cloud', 'Brandcity P2P Sync & Recorded Snapshots',
+                  Icons.folder_shared, const Color(0xFF0288D1), () => setState(() => _selectedIndex = 7)),
+              _testerTile('LED Flashlight / Torch', 'Dark Rack & Ceiling Inspection Light',
+                  Icons.flashlight_on, const Color(0xFFFF7043), () => setState(() => _torchWhiteScreenOn = true)),
             ],
           ),
           const SizedBox(height: 24),
@@ -272,101 +298,39 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
     );
   }
 
-  Widget _toolTile(
-      String title, String sub, IconData icon, Color color, VoidCallback onTap) {
+  Widget _testerTile(
+      String title, String sub, IconData icon, Color bgColor, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,
       child: Container(
-        width: 230,
-        padding: const EdgeInsets.all(15),
+        width: 225,
+        height: 118,
+        padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: const Color(0xFF161D2F),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [bgColor.withOpacity(0.85), bgColor.withOpacity(0.45)],
+          ),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: color.withOpacity(0.45)),
+          border: Border.all(color: Colors.white24),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Icon(icon, color: color, size: 30),
-            const SizedBox(height: 10),
-            Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-            const SizedBox(height: 4),
-            Text(sub, style: const TextStyle(fontSize: 12, color: Colors.white60)),
+            Icon(icon, color: Colors.white, size: 32),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.white)),
+                const SizedBox(height: 2),
+                Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: Colors.white70)),
+              ],
+            ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildLiveViewTab() {
-    final cams = _devices.where((d) => d.deviceType == 'IPC' || d.deviceType == 'NVR').toList();
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('Multi-Brand Live Camera Matrix (RTSP / ONVIF)',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 12),
-          Expanded(
-            child: GridView.builder(
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                childAspectRatio: 16 / 9,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-              ),
-              itemCount: cams.isEmpty ? 4 : cams.length,
-              itemBuilder: (context, i) {
-                final cam = cams.isEmpty ? null : cams[i];
-                return InkWell(
-                  onTap: () => setState(() => _selectedIndex = 2),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: Colors.black,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.cyanAccent.withOpacity(0.4)),
-                    ),
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(cam != null ? '${cam.brand} (${cam.ip})' : 'CH-0${i + 1} Ready',
-                                style: const TextStyle(fontWeight: FontWeight.bold)),
-                            const Icon(Icons.fiber_manual_record, color: Colors.red, size: 14),
-                          ],
-                        ),
-                        Center(
-                          child: Text(
-                            cam != null
-                                ? '${cam.generateRtsp()}\n(Click to open live in CameraView)'
-                                : 'No Camera Assigned',
-                            style: const TextStyle(fontSize: 11, color: Colors.white54),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                        const Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Icon(Icons.control_camera, size: 18, color: Colors.cyanAccent),
-                            SizedBox(width: 8),
-                            Icon(Icons.volume_up, size: 18, color: Colors.white70),
-                            SizedBox(width: 8),
-                            Icon(Icons.fullscreen, size: 18, color: Colors.white70),
-                          ],
-                        )
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -410,7 +374,7 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
               onPressed: () {
                 setState(() => dev.isActivated = true);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Device ${dev.ip} Activated & Password Updated!')),
+                  SnackBar(content: Text('Device ${dev.ip} Activated & Password Updated')),
                 );
               },
               icon: const Icon(Icons.check),
@@ -428,7 +392,7 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('KR9 Partner & Multi-Brand Cloud Sync (Brandcity)',
+          const Text('File Explorer & Brandcity Multi-Brand Cloud Portal',
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
           const SizedBox(height: 12),
           Card(
@@ -437,10 +401,10 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
               leading: const Icon(Icons.business, color: Colors.cyanAccent, size: 36),
               title: const Text('Company: brandcity | ID: KR9-2NKAIZ8A',
                   style: TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: const Text('Hik-Connect, Dahua DMSS, EZVIZ & ONVIF P2P Cloud Bridge Active'),
+              subtitle: const Text('Hik-Connect, Dahua DMSS, EZVIZ & ONVIF P2P Cloud Sync + Local Snapshots'),
               trailing: ElevatedButton(
                 onPressed: () {},
-                child: const Text('Sync Cloud Devices'),
+                child: const Text('Sync Cloud & Files'),
               ),
             ),
           ),

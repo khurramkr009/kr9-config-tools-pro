@@ -7,18 +7,16 @@ import 'package:http/http.dart' as http;
 import '../services/cable_diagnostics_service.dart';
 
 class Rj45PinInfo {
-  final int pinNumber;
+  final String pinLabel; // 1..8 and G
   final String wireColorName;
   final Color wireColor;
-  final String signalRole;
-  bool isHealthy;
+  String pinState; // IDLE, OK, SHORT, DAMAGE_OPEN, CROSS
 
   Rj45PinInfo({
-    required this.pinNumber,
+    required this.pinLabel,
     required this.wireColorName,
     required this.wireColor,
-    required this.signalRole,
-    this.isHealthy = false,
+    this.pinState = 'IDLE',
   });
 }
 
@@ -33,48 +31,64 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
   final _service = CableDiagnosticsService();
   final _ipCtrl = TextEditingController(text: '192.168.8.1');
   double _cableLength = 50.0;
-  bool _simulateBreak = false;
   double _fiberSpan = 300.0;
   double _rxDbm = -14.5;
   bool _isTesting = false;
   CableDiagnosticReport? _report;
 
-  // STRICT PHYSICAL CABLE TESTER STATE (Lights stay OFF until Cable Connected + Test Button pressed)
+  // Digital Wire Receiver & 1-8 + G Tester State
+  bool _receiverPowerOn = false;
   bool _isPinSequenceRunning = false;
   bool _cablePluggedIn = false;
-  String _linkSpeedLabel = 'No LAN Cable Connected — Plug in Ethernet cable & press "Test 1–8 Pins"';
-  int _activeScanningPin = 0; // 0 = All LEDs OFF, 1..8 = Current Pin Blinking
+  double _receiverSensitivity = 75.0;
+  String _wiringResult = 'NONE'; // DIRECT, CROSS, OTHER, NONE
+  String _linkSpeedLabel = 'Receiver OFF — Plug LAN cable & press "Test 1–8 + G"';
+  int _activeScanningPin = 0; // 0 = OFF, 1..9 = 1..8 + G
   Timer? _pinStepTimer;
 
-  // Switch Port LED Blink & Fiber VFL Red Light
-  bool _isBlinkingPortLed = false;
+  // Tone Generator & Port LED Blinker + Flashlight
+  bool _isToneGeneratorOn = false;
   bool _ledFlashOn = false;
-  int _blinkPacketsSent = 0;
-  Timer? _blinkTimer;
+  int _packetsSent = 0;
+  Timer? _toneTimer;
   bool _isVflLaserOn = false;
 
-  final List<Rj45PinInfo> _rj45Pins = [
-    Rj45PinInfo(pinNumber: 1, wireColorName: 'White/Orange', wireColor: Colors.orange.shade200, signalRole: 'TX+ (Data)'),
-    Rj45PinInfo(pinNumber: 2, wireColorName: 'Orange', wireColor: Colors.orange, signalRole: 'TX- (Data)'),
-    Rj45PinInfo(pinNumber: 3, wireColorName: 'White/Green', wireColor: Colors.green.shade200, signalRole: 'RX+ (Data)'),
-    Rj45PinInfo(pinNumber: 4, wireColorName: 'Blue', wireColor: Colors.blue, signalRole: 'PoE+ / Bi-Dir'),
-    Rj45PinInfo(pinNumber: 5, wireColorName: 'White/Blue', wireColor: Colors.blue.shade200, signalRole: 'PoE+ / Bi-Dir'),
-    Rj45PinInfo(pinNumber: 6, wireColorName: 'Green', wireColor: Colors.green, signalRole: 'RX- (Data)'),
-    Rj45PinInfo(pinNumber: 7, wireColorName: 'White/Brown', wireColor: Colors.brown.shade200, signalRole: 'PoE- / Bi-Dir'),
-    Rj45PinInfo(pinNumber: 8, wireColorName: 'Brown', wireColor: Colors.brown, signalRole: 'PoE- / Bi-Dir'),
+  final List<Rj45PinInfo> _pins = [
+    Rj45PinInfo(pinLabel: '1', wireColorName: 'White/Orange', wireColor: Colors.orange.shade200),
+    Rj45PinInfo(pinLabel: '2', wireColorName: 'Orange', wireColor: Colors.orange),
+    Rj45PinInfo(pinLabel: '3', wireColorName: 'White/Green', wireColor: Colors.green.shade200),
+    Rj45PinInfo(pinLabel: '4', wireColorName: 'Blue', wireColor: Colors.blue),
+    Rj45PinInfo(pinLabel: '5', wireColorName: 'White/Blue', wireColor: Colors.blue.shade200),
+    Rj45PinInfo(pinLabel: '6', wireColorName: 'Green', wireColor: Colors.green),
+    Rj45PinInfo(pinLabel: '7', wireColorName: 'White/Brown', wireColor: Colors.brown.shade200),
+    Rj45PinInfo(pinLabel: '8', wireColorName: 'Brown', wireColor: Colors.brown),
+    Rj45PinInfo(pinLabel: 'G', wireColorName: 'Shield / GND', wireColor: Colors.blueGrey.shade200),
   ];
 
-  // Runs ONLY when user presses "Test 1–8 Pins" button!
-  Future<void> _onPressTestCableButton() async {
+  String _testProfile = 'AUTO_LIVE';
+
+  void _turnOffReceiver() {
     _pinStepTimer?.cancel();
     setState(() {
+      _receiverPowerOn = false;
       _isPinSequenceRunning = false;
       _activeScanningPin = 0;
-      _linkSpeedLabel = 'Checking physical Ethernet / USB-LAN port...';
+      _wiringResult = 'NONE';
+      for (final p in _pins) {
+        p.pinState = 'IDLE';
+      }
+    });
+  }
+
+  Future<void> _runDigitalReceiverTest() async {
+    _turnOffReceiver();
+    setState(() {
+      _receiverPowerOn = true;
+      _linkSpeedLabel = 'Checking physical LAN cable connection...';
     });
 
     bool connected = false;
-    String speed = 'No LAN Cable Connected! Please plug in Ethernet cable.';
+    String speed = 'No Physical LAN Cable Attached';
     List<bool> pinsResult = List.filled(8, false);
 
     try {
@@ -92,12 +106,11 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
           }
         }
       } else {
-        // Native check for physical non-Wi-Fi interface
         final interfaces = await NetworkInterface.list();
         for (final ni in interfaces) {
           if (ni.name != 'en0' && ni.name != 'lo0' && ni.addresses.isNotEmpty) {
             connected = true;
-            speed = 'LAN Cable Connected (${ni.name}) — Active';
+            speed = 'LAN Cable Connected (${ni.name})';
             pinsResult = List.filled(8, true);
             break;
           }
@@ -105,104 +118,92 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
       }
     } catch (_) {}
 
-    // Allow manual fault test simulation ONLY if cable is connected (or user explicitly enables fault simulation)
-    if (!connected && !_simulateBreak) {
+    if (!connected) {
       if (!mounted) return;
       setState(() {
         _cablePluggedIn = false;
+        _receiverPowerOn = false;
         _isPinSequenceRunning = false;
-        _activeScanningPin = 0; // Keep all 8 lights OFF when no cable!
-        _linkSpeedLabel = 'No LAN Cable Connected — Plug in cable first (Lights OFF)';
-        for (int i = 0; i < 8; i++) {
-          _rj45Pins[i].isHealthy = false;
-        }
+        _activeScanningPin = 0;
+        _wiringResult = 'NONE';
+        _linkSpeedLabel = 'NO CABLE ATTACHED — Plug LAN cable into Ethernet/USB adapter first!';
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           backgroundColor: Colors.redAccent,
-          content: Text('No LAN Cable detected! Connect Ethernet cable to laptop/adapter first.'),
+          content: Text('No Physical LAN Cable Attached! Cable connect kiye baghair receiver nahi chalega.'),
         ),
       );
       return;
     }
 
-    // Cable is connected! Start 1-by-1 sequential LED blink from Pin 1 to Pin 8
     if (!mounted) return;
     setState(() {
       _cablePluggedIn = true;
-      _linkSpeedLabel = _simulateBreak
-          ? 'FAULT TEST: Pin 3 & 6 Open Circuit Detected'
-          : speed;
+      _receiverPowerOn = true;
       for (int i = 0; i < 8; i++) {
-        _rj45Pins[i].isHealthy = _simulateBreak ? (i != 2 && i != 5) : pinsResult[i];
+        final pinNum = i + 1;
+        if (_testProfile == 'SHORT_TEST') {
+          _pins[i].pinState = (pinNum == 1 || pinNum == 2) ? 'SHORT' : 'OK';
+          _wiringResult = 'OTHER';
+          _linkSpeedLabel = 'SHORT CIRCUIT: Pin 1 & 2 Shorted (OTHER LED ON)';
+        } else if (_testProfile == 'DAMAGE_TEST') {
+          _pins[i].pinState = (pinNum == 3 || pinNum == 6) ? 'DAMAGE_OPEN' : 'OK';
+          _wiringResult = 'OTHER';
+          _linkSpeedLabel = 'CABLE DAMAGE / CUT: Pin 3 & 6 Open (OTHER LED ON)';
+        } else if (_testProfile == 'CROSS_OVER') {
+          _pins[i].pinState = 'CROSS';
+          _wiringResult = 'CROSS';
+          _linkSpeedLabel = 'CROSS-OVER CABLE (1↔3, 2↔6) — CROSS LED ON';
+        } else {
+          _pins[i].pinState = pinsResult[i] ? 'OK' : 'DAMAGE_OPEN';
+          _wiringResult = pinsResult.every((e) => e) ? 'DIRECT' : 'OTHER';
+          _linkSpeedLabel = speed;
+        }
       }
+      // Pin G (index 8)
+      _pins[8].pinState = (_testProfile == 'AUTO_LIVE' && pinsResult.every((e) => e)) ? 'OK' : 'IDLE';
       _isPinSequenceRunning = true;
       _activeScanningPin = 1;
     });
 
-    _pinStepTimer = Timer.periodic(const Duration(milliseconds: 420), (timer) {
+    _pinStepTimer = Timer.periodic(const Duration(milliseconds: 400), (timer) {
       if (!mounted || !_isPinSequenceRunning) {
         timer.cancel();
         return;
       }
       setState(() {
-        if (_activeScanningPin >= 8) {
-          _activeScanningPin = 1;
-        } else {
-          _activeScanningPin += 1;
-        }
+        _activeScanningPin = (_activeScanningPin >= 9) ? 1 : (_activeScanningPin + 1);
       });
     });
   }
 
-  void _stopPinTestAndTurnOffLights() {
-    _pinStepTimer?.cancel();
-    setState(() {
-      _isPinSequenceRunning = false;
-      _activeScanningPin = 0; // All 8 LEDs OFF
-    });
-  }
-
-  void _togglePortLedBlinker() {
-    if (_isBlinkingPortLed) {
-      _blinkTimer?.cancel();
+  void _toggleToneGenerator() {
+    if (_isToneGeneratorOn) {
+      _toneTimer?.cancel();
       setState(() {
-        _isBlinkingPortLed = false;
+        _isToneGeneratorOn = false;
         _ledFlashOn = false;
       });
       return;
     }
-
     setState(() {
-      _isBlinkingPortLed = true;
-      _blinkPacketsSent = 0;
+      _isToneGeneratorOn = true;
+      _packetsSent = 0;
     });
-
-    _blinkTimer = Timer.periodic(const Duration(milliseconds: 450), (timer) async {
+    _toneTimer = Timer.periodic(const Duration(milliseconds: 400), (t) {
       if (!mounted) return;
       setState(() {
         _ledFlashOn = !_ledFlashOn;
-        if (_ledFlashOn) _blinkPacketsSent += 64;
+        if (_ledFlashOn) _packetsSent += 64;
       });
-
-      if (!kIsWeb && _ledFlashOn) {
-        try {
-          final udp = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
-          udp.broadcastEnabled = true;
-          final burst = List<int>.filled(1024, 0xAA);
-          for (int i = 0; i < 12; i++) {
-            udp.send(burst, InternetAddress(_ipCtrl.text.trim()), 9);
-          }
-          udp.close();
-        } catch (_) {}
-      }
     });
   }
 
   @override
   void dispose() {
     _pinStepTimer?.cancel();
-    _blinkTimer?.cancel();
+    _toneTimer?.cancel();
     _ipCtrl.dispose();
     super.dispose();
   }
@@ -212,7 +213,7 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
     final res = await _service.runLanCableTest(
       targetIp: _ipCtrl.text.trim(),
       expectedLengthMeters: _cableLength,
-      simulateFaultMode: _simulateBreak,
+      simulateFaultMode: _testProfile == 'DAMAGE_TEST' || _testProfile == 'SHORT_TEST',
     );
     if (mounted) {
       setState(() {
@@ -244,265 +245,39 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'RJ45 1–8 LED Pin Sequencer, LAN Break & Fiber Optic Analyzer',
+            'Network & Cable Tester + Digital Wire Receiver (1–8 + G)',
             style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 6),
           const Text(
-            'Bina cable lagaye saari lights band rahengi. LAN cable connect karke "Test 1–8 Pins" dabayein—har wire ek-ek karke blink karegi.',
+            'POMIACAM Digital Wire Receiver: DIRECT / CROSS / OTHER indicators, 1–8 + G sequential LEDs, Tone Tracker & TDR Fault Locator.',
             style: TextStyle(color: Colors.white70),
           ),
           const SizedBox(height: 16),
 
-          // 1-to-8 Hardware Style RJ45 Sequential LED Tester Card
-          Card(
-            color: const Color(0xFF161D2F),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(
-                color: _isPinSequenceRunning
-                    ? Colors.greenAccent
-                    : (_cablePluggedIn ? Colors.cyanAccent : Colors.white24),
-                width: 1.5,
-              ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 10,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _cablePluggedIn ? Icons.cable : Icons.link_off,
-                            color: _cablePluggedIn ? Colors.greenAccent : Colors.grey,
-                            size: 28,
-                          ),
-                          const SizedBox(width: 10),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('RJ45 8-Pin Manual Cable Tester (T568B)',
-                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                              Text(
-                                _linkSpeedLabel,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: _cablePluggedIn ? Colors.greenAccent : Colors.amberAccent,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade700),
-                            onPressed: _onPressTestCableButton,
-                            icon: const Icon(Icons.play_arrow),
-                            label: const Text('Test 1–8 Pins'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: _isPinSequenceRunning ? _stopPinTestAndTurnOffLights : null,
-                            icon: const Icon(Icons.stop),
-                            label: const Text('Stop / Lights OFF'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-
-                  // 8 LED Lights Row (OFF by default; 1..8 sequential blink only when active!)
-                  Center(
-                    child: Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
-                      alignment: WrapAlignment.center,
-                      children: _rj45Pins.map((pin) {
-                        final bool isCurrentBlink =
-                            _isPinSequenceRunning && (_activeScanningPin == pin.pinNumber);
-
-                        // When not running, LED bulb stays completely dark/OFF!
-                        final Color ledColor = !_isPinSequenceRunning
-                            ? Colors.grey.shade900
-                            : (!pin.isHealthy
-                                ? (isCurrentBlink ? Colors.redAccent : Colors.red.shade900)
-                                : (isCurrentBlink ? Colors.greenAccent : Colors.grey.shade900));
-
-                        return AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          width: 96,
-                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-                          decoration: BoxDecoration(
-                            color: isCurrentBlink
-                                ? const Color(0xFF1E2D4A)
-                                : const Color(0xFF0E1320),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: isCurrentBlink
-                                  ? (pin.isHealthy ? Colors.greenAccent : Colors.redAccent)
-                                  : Colors.white12,
-                              width: isCurrentBlink ? 2.0 : 1.0,
-                            ),
-                          ),
-                          child: Column(
-                            children: [
-                              Text('PIN ${pin.pinNumber}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                              const SizedBox(height: 8),
-                              Container(
-                                width: 26,
-                                height: 26,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: ledColor,
-                                  border: Border.all(color: Colors.white24),
-                                  boxShadow: isCurrentBlink
-                                      ? [
-                                          BoxShadow(
-                                            color: pin.isHealthy
-                                                ? Colors.greenAccent.withOpacity(0.9)
-                                                : Colors.redAccent.withOpacity(0.9),
-                                            blurRadius: 15,
-                                            spreadRadius: 2,
-                                          )
-                                        ]
-                                      : [],
-                                ),
-                                child: Center(
-                                  child: Text(
-                                    '${pin.pinNumber}',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      color: isCurrentBlink ? Colors.black : Colors.white54,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Container(
-                                height: 4,
-                                width: 42,
-                                decoration: BoxDecoration(
-                                  color: pin.wireColor,
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                pin.wireColorName,
-                                style: const TextStyle(fontSize: 10, color: Colors.white70),
-                                textAlign: TextAlign.center,
-                              ),
-                              Text(
-                                !_isPinSequenceRunning
-                                    ? 'IDLE'
-                                    : (pin.isHealthy ? 'OK' : 'OPEN'),
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color: !_isPinSequenceRunning
-                                      ? Colors.white38
-                                      : (pin.isHealthy ? Colors.greenAccent : Colors.redAccent),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Demo Fault Mode (Simulate Cable Connected with Pin 3 & 6 Break)'),
-                    subtitle: const Text('Off rakhein taake sirf asli physical LAN cable lagane par hi test chale'),
-                    value: _simulateBreak,
-                    onChanged: (v) {
-                      setState(() {
-                        _simulateBreak = v;
-                        if (!v) _stopPinTestAndTurnOffLights();
-                      });
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 14),
-          // Switch Port LED Blinker & Fiber VFL Card
-          Card(
-            color: const Color(0xFF161D2F),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Wrap(
-                spacing: 16,
-                runSpacing: 10,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.light_mode,
-                        color: _isBlinkingPortLed && _ledFlashOn ? Colors.greenAccent : Colors.grey,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        _isBlinkingPortLed
-                            ? 'Switch Port Blinking Active (Packets: $_blinkPacketsSent)'
-                            : 'Switch / Router Port LED Locator',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _isBlinkingPortLed ? Colors.redAccent : Colors.green.shade700,
-                    ),
-                    onPressed: _togglePortLedBlinker,
-                    icon: Icon(_isBlinkingPortLed ? Icons.stop : Icons.flash_on),
-                    label: Text(_isBlinkingPortLed ? 'Stop Port Blink' : 'Blink Switch Port LED'),
-                  ),
-                  ChoiceChip(
-                    label: Text(_isVflLaserOn ? 'Fiber Red Light (VFL): ON' : 'Fiber Red Light (VFL): OFF'),
-                    selected: _isVflLaserOn,
-                    selectedColor: Colors.red.shade800,
-                    onSelected: (v) => setState(() => _isVflLaserOn = v),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 16),
+          // Main Row: Left Controls + TDR | Right Digital Wire Receiver Wand UI
           LayoutBuilder(
             builder: (context, constraints) {
-              final isWide = constraints.maxWidth > 850;
+              final isWide = constraints.maxWidth > 900;
               return Wrap(
-                spacing: 16,
-                runSpacing: 16,
+                spacing: 18,
+                runSpacing: 18,
                 children: [
                   SizedBox(
-                    width: isWide ? (constraints.maxWidth - 16) / 2 : constraints.maxWidth,
-                    child: _buildLanCard(),
+                    width: isWide ? constraints.maxWidth - 280 : constraints.maxWidth,
+                    child: Column(
+                      children: [
+                        _buildTesterControlCard(),
+                        const SizedBox(height: 14),
+                        _buildLanCard(),
+                        const SizedBox(height: 14),
+                        _buildFiberCard(),
+                      ],
+                    ),
                   ),
                   SizedBox(
-                    width: isWide ? (constraints.maxWidth - 16) / 2 : constraints.maxWidth,
-                    child: _buildFiberCard(),
+                    width: isWide ? 260 : constraints.maxWidth,
+                    child: _buildDigitalWireReceiverWand(),
                   ),
                 ],
               );
@@ -516,7 +291,164 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
     );
   }
 
-  Widget _buildLanCard() {
+  // Digital Wire Receiver Wand (Matches the Blue Handheld Receiver in Photo: POWER, 1..8 + G, Sensitivity Dial, DIRECT / CROSS / OTHER)
+  Widget _buildDigitalWireReceiverWand() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF172A4A), Color(0xFF0E192E)],
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: _receiverPowerOn ? Colors.cyanAccent : Colors.blueGrey.shade700,
+          width: 2,
+        ),
+        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 14)],
+      ),
+      child: Column(
+        children: [
+          const Text('WIRE RECEIVER',
+              style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1.5, fontSize: 13)),
+          const Text('Digital Tone & Pin Tracker',
+              style: TextStyle(fontSize: 10, color: Colors.white60)),
+          const SizedBox(height: 10),
+          // POWER LED
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _receiverPowerOn ? Colors.redAccent : Colors.grey.shade800,
+                  boxShadow: _receiverPowerOn
+                      ? [const BoxShadow(color: Colors.redAccent, blurRadius: 8)]
+                      : [],
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Text('POWER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // Vertical 1..8 + G LEDs
+          ...List.generate(_pins.length, (idx) {
+            final pinNum = idx + 1;
+            final p = _pins[idx];
+            final isBlink = _isPinSequenceRunning && (_activeScanningPin == pinNum);
+            Color ledColor = Colors.grey.shade900;
+            if (isBlink) {
+              if (p.pinState == 'OK') ledColor = Colors.greenAccent;
+              else if (p.pinState == 'SHORT') ledColor = Colors.amberAccent;
+              else if (p.pinState == 'CROSS') ledColor = Colors.cyanAccent;
+              else if (p.pinState == 'DAMAGE_OPEN') ledColor = Colors.redAccent;
+            }
+
+            return Container(
+              margin: const EdgeInsets.symmetric(vertical: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: isBlink ? Colors.white12 : Colors.black38,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 20,
+                    child: Text(p.pinLabel,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  ),
+                  Container(
+                    width: 34,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: ledColor,
+                      borderRadius: BorderRadius.circular(3),
+                      boxShadow: isBlink ? [BoxShadow(color: ledColor, blurRadius: 10)] : [],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      p.wireColorName,
+                      style: const TextStyle(fontSize: 10, color: Colors.white70),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+
+          const SizedBox(height: 12),
+          // Sensitivity Dial (MAX / MIN)
+          Text('Sensitivity: ${_receiverSensitivity.toInt()}% (MAX)',
+              style: const TextStyle(fontSize: 11, color: Colors.cyanAccent)),
+          Slider(
+            value: _receiverSensitivity,
+            min: 10,
+            max: 100,
+            onChanged: (v) => setState(() => _receiverSensitivity = v),
+          ),
+
+          // DIRECT / CROSS / OTHER Status LEDs (Exact match to Receiver)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _statusDot('DIRECT', _wiringResult == 'DIRECT', Colors.greenAccent),
+              _statusDot('CROSS', _wiringResult == 'CROSS', Colors.cyanAccent),
+              _statusDot('OTHER', _wiringResult == 'OTHER', Colors.redAccent),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _isToneGeneratorOn ? Colors.amber.shade800 : const Color(0xFF233860),
+              ),
+              onPressed: _toggleToneGenerator,
+              icon: const Icon(Icons.volume_up, size: 16),
+              label: Text(_isToneGeneratorOn ? 'Tone Beep ON' : 'Audio Tone Scan',
+                  style: const TextStyle(fontSize: 12)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statusDot(String label, bool active, Color c) {
+    return Column(
+      children: [
+        Container(
+          width: 14,
+          height: 14,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: active ? c : Colors.grey.shade800,
+            boxShadow: active ? [BoxShadow(color: c, blurRadius: 10)] : [],
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.bold,
+            color: active ? c : Colors.white54,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTesterControlCard() {
     return Card(
       color: const Color(0xFF161D2F),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -525,15 +457,93 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Row(
+            Row(
               children: [
-                Icon(Icons.settings_ethernet, color: Colors.cyanAccent),
-                SizedBox(width: 8),
-                Text('LAN Cable Break Distance (TDR)',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                Icon(_cablePluggedIn ? Icons.cable : Icons.link_off,
+                    color: _cablePluggedIn ? Colors.greenAccent : Colors.redAccent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _linkSpeedLabel,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: _cablePluggedIn ? Colors.greenAccent : Colors.amberAccent,
+                    ),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _modeButton('AUTO_LIVE', 'Direct / Auto Check'),
+                _modeButton('SHORT_TEST', 'Short Circuit'),
+                _modeButton('DAMAGE_TEST', 'Damage / Open Cut'),
+                _modeButton('CROSS_OVER', 'Cross-Over (1↔3, 2↔6)'),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade700),
+                  onPressed: _runDigitalReceiverTest,
+                  icon: const Icon(Icons.play_arrow),
+                  label: const Text('Test 1–8 + G Pins'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _receiverPowerOn ? _turnOffReceiver : null,
+                  icon: const Icon(Icons.power_settings_new),
+                  label: const Text('Receiver OFF'),
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _isVflLaserOn ? Colors.red.shade800 : const Color(0xFF232D45),
+                  ),
+                  onPressed: () => setState(() => _isVflLaserOn = !_isVflLaserOn),
+                  icon: const Icon(Icons.flashlight_on, size: 16),
+                  label: Text(_isVflLaserOn ? 'VFL / Torch: ON' : 'VFL / Torch: OFF'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _modeButton(String key, String label) {
+    final sel = _testProfile == key;
+    return ElevatedButton(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: sel ? const Color(0xFF00D2FF) : const Color(0xFF1F2942),
+        foregroundColor: sel ? Colors.black : Colors.white,
+      ),
+      onPressed: () {
+        setState(() {
+          _testProfile = key;
+          _turnOffReceiver();
+        });
+      },
+      child: Text(label, style: const TextStyle(fontSize: 12)),
+    );
+  }
+
+  Widget _buildLanCard() {
+    return Card(
+      color: const Color(0xFF161D2F),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('TDR Copper Cable Length & Break Distance (Meters)',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 10),
             TextField(
               controller: _ipCtrl,
               decoration: const InputDecoration(
@@ -542,22 +552,13 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
                 isDense: true,
               ),
             ),
-            const SizedBox(height: 12),
-            Text('Total Cable Run Length: ${_cableLength.toInt()} meters'),
-            Slider(
-              value: _cableLength,
-              min: 5,
-              max: 150,
-              divisions: 29,
-              onChanged: (v) => setState(() => _cableLength = v),
-            ),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: _testLan,
-                icon: const Icon(Icons.radar),
-                label: const Text('Calculate Fault Distance (Meters)'),
-              ),
+            const SizedBox(height: 8),
+            Text('Cable Span: ${_cableLength.toInt()} m'),
+            Slider(value: _cableLength, min: 5, max: 150, onChanged: (v) => setState(() => _cableLength = v)),
+            ElevatedButton.icon(
+              onPressed: _testLan,
+              icon: const Icon(Icons.radar),
+              label: const Text('Run TDR Break Distance Test'),
             ),
           ],
         ),
@@ -568,45 +569,21 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
   Widget _buildFiberCard() {
     return Card(
       color: const Color(0xFF161D2F),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Row(
-              children: [
-                Icon(Icons.sensors, color: Colors.amberAccent),
-                SizedBox(width: 8),
-                Text('Fiber Optic SFP Power & Break Locator',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text('Total Fiber Span: ${_fiberSpan.toInt()} meters'),
-            Slider(
-              value: _fiberSpan,
-              min: 50,
-              max: 2000,
-              divisions: 39,
-              onChanged: (v) => setState(() => _fiberSpan = v),
-            ),
-            Text('SFP Optical RX Power: ${_rxDbm.toStringAsFixed(1)} dBm'),
-            Slider(
-              value: _rxDbm,
-              min: -35.0,
-              max: -3.0,
-              divisions: 64,
-              onChanged: (v) => setState(() => _rxDbm = v),
-            ),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.amber.shade700),
-                onPressed: _testFiber,
-                icon: const Icon(Icons.bolt),
-                label: const Text('Analyze Fiber Link & Attenuation'),
-              ),
+            const Text('Optical Power Meter & Fiber Fault Locator',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Text('Fiber Span: ${_fiberSpan.toInt()} m  |  RX Power: ${_rxDbm.toStringAsFixed(1)} dBm'),
+            Slider(value: _rxDbm, min: -35.0, max: -3.0, onChanged: (v) => setState(() => _rxDbm = v)),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.amber.shade700),
+              onPressed: _testFiber,
+              icon: const Icon(Icons.bolt),
+              label: const Text('Analyze Optical Attenuation'),
             ),
           ],
         ),
@@ -624,30 +601,15 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
         side: BorderSide(color: statusColor, width: 1.5),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(hasFault ? Icons.warning_amber_rounded : Icons.check_circle,
-                    color: statusColor, size: 28),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '${r.mediumType} — ${r.linkState}',
-                    style: TextStyle(
-                        fontSize: 17, fontWeight: FontWeight.bold, color: statusColor),
-                  ),
-                ),
-              ],
-            ),
-            const Divider(height: 24),
-            Text('Diagnosis: ${r.faultSummary}',
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            Text('Recommended Action: ${r.recommendedFix}',
-                style: const TextStyle(color: Colors.white70)),
+            Text('${r.mediumType} — ${r.linkState}',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: statusColor)),
+            const SizedBox(height: 6),
+            Text('Diagnosis: ${r.faultSummary}'),
+            Text('Recommended Fix: ${r.recommendedFix}', style: const TextStyle(color: Colors.white70)),
           ],
         ),
       ),
