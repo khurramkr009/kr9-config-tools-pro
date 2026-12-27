@@ -19,31 +19,26 @@ class AppUpdateInfo {
 
 class OnlineUpdateService {
   static const String currentAppVersion = '4.0.0';
-  // Apne GitHub repo ka raw version.json ya GitHub Releases API URL yahan set karein
-  static const String githubApiLatest =
-      'https://github.com';
+  static const String githubVersionUrl =
+      'https://githubusercontent.com';
 
   Future<AppUpdateInfo> checkForOnlineUpdate({String? customRepoApiUrl}) async {
     final url = (customRepoApiUrl != null && customRepoApiUrl.trim().isNotEmpty)
         ? customRepoApiUrl.trim()
-        : githubApiLatest;
+        : githubVersionUrl;
 
     try {
       final resp = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 6));
       if (resp.statusCode == 200) {
         final json = jsonDecode(resp.body) as Map<String, dynamic>;
-        final tag = (json['tag_name'] ?? json['version'] ?? currentAppVersion)
-            .toString()
-            .replaceAll('v', '');
-        final notes = (json['body'] ?? json['notes'] ?? 'Latest security & protocol updates').toString();
-        final htmlUrl = (json['html_url'] ?? json['download_url'] ?? 'https://github.com').toString();
-
+        final tag = (json['version'] ?? currentAppVersion).toString().replaceAll('v', '');
+        final notes = (json['notes'] ?? 'Latest KR9 Config Tools Pro updates').toString();
         return AppUpdateInfo(
           currentVersion: currentAppVersion,
           latestVersion: tag,
           hasUpdate: tag != currentAppVersion,
           releaseNotes: notes,
-          downloadUrl: htmlUrl,
+          downloadUrl: 'https://github.com',
         );
       }
     } catch (_) {}
@@ -52,8 +47,8 @@ class OnlineUpdateService {
       currentVersion: currentAppVersion,
       latestVersion: currentAppVersion,
       hasUpdate: false,
-      releaseNotes: 'Aap ka KR9 Config Tools Pro v$currentAppVersion up-to-date hai.',
-      downloadUrl: '',
+      releaseNotes: 'KR9 Config Tools Pro v$currentAppVersion up-to-date hai.',
+      downloadUrl: 'https://github.com',
     );
   }
 }
