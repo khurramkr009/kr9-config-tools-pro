@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:camera/camera.dart';
 import '../models/discovered_device.dart';
@@ -24,17 +24,25 @@ class _CameraViewScreenState extends State<CameraViewScreen> {
   String? _usbError;
 
   final _rtspUrlCtrl = TextEditingController(
-    text: 'rtsp://admin:admin123@192.168.1.64:554/Streaming/Channels/101',
+    text: 'rtsp://admin:admin123@192.168.8.64:554/Streaming/Channels/101',
   );
   final _userCtrl = TextEditingController(text: 'admin');
   final _passCtrl = TextEditingController(text: 'admin123');
   bool _isPlayingRtsp = false;
   String _rtspStatus = 'Ready — Select an IP camera or enter RTSP URL';
   String _activeBrand = 'Hikvision';
-  String _activeIp = '192.168.1.64';
+  String _activeIp = '192.168.8.64';
 
   bool _showGridOverlay = true;
   double _brightness = 1.0;
+
+  final List<String> _analogFormats = const [
+    'Auto (AHD / TVI / CVI / CVBS)',
+    'HD-TVI (Hikvision Turbo HD)',
+    'HD-CVI (Dahua HDCVI)',
+    'AHD (1080p / 5MP / 8MP)',
+    'CVBS (Standard Analog PAL/NTSC)',
+  ];
 
   @override
   void initState() {
@@ -103,7 +111,7 @@ class _CameraViewScreenState extends State<CameraViewScreen> {
     }
   }
 
-  void _playIpStream(String url, {String brand = 'IP Camera', String ip = '192.168.1.64'}) {
+  void _playIpStream(String url, {String brand = 'IP Camera', String ip = '192.168.8.64'}) {
     final cleanUrl = url.trim();
     if (cleanUrl.isEmpty) return;
     setState(() {
@@ -149,21 +157,27 @@ class _CameraViewScreenState extends State<CameraViewScreen> {
                 'CameraView — Analog BNC Adapter & IP Live Tester',
                 style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
               ),
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(
-                    value: 'ANALOG_USB',
-                    icon: Icon(Icons.settings_input_composite),
-                    label: Text('Analog / BNC USB Adapter'),
-                  ),
-                  ButtonSegment(
-                    value: 'IP_RTSP',
-                    icon: Icon(Icons.lan),
-                    label: Text('IP Camera (RTSP / ONVIF)'),
-                  ),
-                ],
-                selected: {_viewMode},
-                onSelectionChanged: (val) => setState(() => _viewMode = val.first),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _viewMode == 'ANALOG_USB'
+                      ? const Color(0xFF00D2FF)
+                      : const Color(0xFF1F2942),
+                  foregroundColor: _viewMode == 'ANALOG_USB' ? Colors.black : Colors.white,
+                ),
+                onPressed: () => setState(() => _viewMode = 'ANALOG_USB'),
+                icon: const Icon(Icons.settings_input_composite, size: 18),
+                label: const Text('Analog / BNC USB Adapter'),
+              ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _viewMode == 'IP_RTSP'
+                      ? const Color(0xFF00D2FF)
+                      : const Color(0xFF1F2942),
+                  foregroundColor: _viewMode == 'IP_RTSP' ? Colors.black : Colors.white,
+                ),
+                onPressed: () => setState(() => _viewMode = 'IP_RTSP'),
+                icon: const Icon(Icons.lan, size: 18),
+                label: const Text('IP Camera (RTSP / ONVIF)'),
               ),
             ],
           ),
@@ -183,7 +197,7 @@ class _CameraViewScreenState extends State<CameraViewScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
-          width: 300,
+          width: 310,
           child: Card(
             color: const Color(0xFF161D2F),
             child: Padding(
@@ -208,65 +222,75 @@ class _CameraViewScreenState extends State<CameraViewScreen> {
                         label: const Text('Scan / Refresh USB Adapter'),
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
                     if (_captureDevices.isNotEmpty) ...[
-                      const Text('Detected Capture Input:',
-                          style: TextStyle(fontSize: 12, color: Colors.cyanAccent)),
+                      const Text('Detected Capture Input (Tap to Select):',
+                          style: TextStyle(fontSize: 12, color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 6),
-                      DropdownButtonFormField<int>(
-                        initialValue: _selectedUsbIndex,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        items: List.generate(
-                          _captureDevices.length,
-                          (i) => DropdownMenuItem(
-                            value: i,
-                            child: Text(
-                              _captureDevices[i].name.isEmpty
-                                  ? 'USB Capture Input #${i + 1}'
-                                  : _captureDevices[i].name,
-                              overflow: TextOverflow.ellipsis,
+                      ...List.generate(_captureDevices.length, (i) {
+                        final selected = _selectedUsbIndex == i;
+                        final label = _captureDevices[i].name.isEmpty
+                            ? 'USB Capture Input #${i + 1}'
+                            : _captureDevices[i].name;
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 6),
+                          decoration: BoxDecoration(
+                            color: selected ? Colors.cyan.withOpacity(0.2) : const Color(0xFF0E1320),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: selected ? Colors.cyanAccent : Colors.white12,
                             ),
                           ),
-                        ),
-                        onChanged: (idx) {
-                          if (idx != null) _connectUsbAdapter(idx);
-                        },
-                      ),
+                          child: ListTile(
+                            dense: true,
+                            leading: Icon(
+                              selected ? Icons.radio_button_checked : Icons.radio_button_off,
+                              color: selected ? Colors.cyanAccent : Colors.white54,
+                              size: 18,
+                            ),
+                            title: Text(label, style: const TextStyle(fontSize: 12)),
+                            onTap: () => _connectUsbAdapter(i),
+                          ),
+                        );
+                      }),
+                      const SizedBox(height: 10),
                     ],
-                    const SizedBox(height: 14),
                     const Text('Analog Signal Format:',
-                        style: TextStyle(fontSize: 12, color: Colors.cyanAccent)),
+                        style: TextStyle(fontSize: 12, color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 6),
-                    DropdownButtonFormField<String>(
-                      initialValue: _analogFormat,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
-                      items: [
-                        'Auto (AHD / TVI / CVI / CVBS)',
-                        'HD-TVI (Hikvision Turbo HD)',
-                        'HD-CVI (Dahua HDCVI)',
-                        'AHD (1080p / 5MP / 8MP)',
-                        'CVBS (Standard Analog PAL/NTSC)',
-                      ]
-                          .map((f) => DropdownMenuItem(value: f, child: Text(f)))
-                          .toList(),
-                      onChanged: (v) => setState(() => _analogFormat = v ?? _analogFormat),
-                    ),
-                    const SizedBox(height: 14),
+                    ..._analogFormats.map((fmt) {
+                      final isSel = _analogFormat == fmt;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 5),
+                        decoration: BoxDecoration(
+                          color: isSel ? Colors.green.withOpacity(0.2) : const Color(0xFF0E1320),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: isSel ? Colors.greenAccent : Colors.white12,
+                          ),
+                        ),
+                        child: ListTile(
+                          dense: true,
+                          visualDensity: VisualDensity.compact,
+                          leading: Icon(
+                            isSel ? Icons.check_circle : Icons.circle_outlined,
+                            color: isSel ? Colors.greenAccent : Colors.white38,
+                            size: 18,
+                          ),
+                          title: Text(fmt, style: const TextStyle(fontSize: 12)),
+                          onTap: () => setState(() => _analogFormat = fmt),
+                        ),
+                      );
+                    }),
+                    const SizedBox(height: 12),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Focus & Framing Grid'),
+                      title: const Text('Focus & Framing Grid', style: TextStyle(fontSize: 13)),
                       value: _showGridOverlay,
                       onChanged: (v) => setState(() => _showGridOverlay = v),
                     ),
-                    Text('Screen Brightness Boost: ${(_brightness * 100).toInt()}%'),
+                    Text('Brightness Boost: ${(_brightness * 100).toInt()}%',
+                        style: const TextStyle(fontSize: 12)),
                     Slider(
                       value: _brightness,
                       min: 0.5,
@@ -285,7 +309,7 @@ class _CameraViewScreenState extends State<CameraViewScreen> {
             decoration: BoxDecoration(
               color: Colors.black,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.5), width: 1.5),
+              border: Border.all(color: Colors.cyanAccent.withOpacity(0.5), width: 1.5),
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(12),
@@ -422,7 +446,7 @@ class _CameraViewScreenState extends State<CameraViewScreen> {
                     child: ipCams.isEmpty
                         ? const Center(
                             child: Text(
-                              'IP Scanner tab se scan karein ya neeche direct RTSP URL dalein.',
+                              'Adv IP Scan tab se scan karein ya neeche direct RTSP URL dalein.',
                               style: TextStyle(fontSize: 12, color: Colors.white60),
                             ),
                           )
@@ -486,7 +510,7 @@ class _CameraViewScreenState extends State<CameraViewScreen> {
                     onPressed: () {
                       Clipboard.setData(ClipboardData(text: _rtspUrlCtrl.text));
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('RTSP URL Copied!')),
+                        const SnackBar(content: Text('RTSP URL Copied')),
                       );
                     },
                     icon: const Icon(Icons.copy),
@@ -499,7 +523,7 @@ class _CameraViewScreenState extends State<CameraViewScreen> {
                   decoration: BoxDecoration(
                     color: Colors.black,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.greenAccent.withValues(alpha: 0.5)),
+                    border: Border.all(color: Colors.greenAccent.withOpacity(0.5)),
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(12),
@@ -567,7 +591,7 @@ class _CrosshairGridPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = Colors.cyanAccent.withValues(alpha: 0.25)
+      ..color = Colors.cyanAccent.withOpacity(0.25)
       ..strokeWidth = 1.0;
 
     canvas.drawLine(Offset(size.width / 3, 0), Offset(size.width / 3, size.height), paint);
@@ -576,7 +600,7 @@ class _CrosshairGridPainter extends CustomPainter {
     canvas.drawLine(Offset(0, 2 * size.height / 3), Offset(size.width, 2 * size.height / 3), paint);
 
     final centerPaint = Paint()
-      ..color = Colors.redAccent.withValues(alpha: 0.6)
+      ..color = Colors.redAccent.withOpacity(0.6)
       ..strokeWidth = 1.5;
     final cx = size.width / 2;
     final cy = size.height / 2;
