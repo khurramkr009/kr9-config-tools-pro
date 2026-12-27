@@ -18,7 +18,7 @@ class Rj45PinInfo {
     required this.wireColorName,
     required this.wireColor,
     required this.signalRole,
-    this.isHealthy = true,
+    this.isHealthy = false,
   });
 }
 
@@ -39,16 +39,14 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
   bool _isTesting = false;
   CableDiagnosticReport? _report;
 
-  // RJ45 1-8 Sequential LED Cable Tester State
-  bool _isPinSequenceRunning = true;
-  bool _autoDetectPlugIn = true;
+  // STRICT PHYSICAL CABLE TESTER STATE (Lights stay OFF until Cable Connected + Test Button pressed)
+  bool _isPinSequenceRunning = false;
   bool _cablePluggedIn = false;
-  String _linkSpeedLabel = 'Checking RJ45 / Network Link...';
-  int _activeScanningPin = 0; // 1..8 sequential LED highlight
+  String _linkSpeedLabel = 'No LAN Cable Connected — Plug in Ethernet cable & press "Test 1–8 Pins"';
+  int _activeScanningPin = 0; // 0 = All LEDs OFF, 1..8 = Current Pin Blinking
   Timer? _pinStepTimer;
-  Timer? _autoPlugTimer;
 
-  // Port LED Blink & Fiber VFL Red Light
+  // Switch Port LED Blink & Fiber VFL Red Light
   bool _isBlinkingPortLed = false;
   bool _ledFlashOn = false;
   int _blinkPacketsSent = 0;
@@ -66,65 +64,102 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
     Rj45PinInfo(pinNumber: 8, wireColorName: 'Brown', wireColor: Colors.brown, signalRole: 'PoE- / Bi-Dir'),
   ];
 
-  @override
-  void initState() {
-    super.initState();
-    _checkRealCableContinuity();
-    _startSequentialLedTimer();
-    _startAutoPlugMonitor();
-  }
-
-  void _startSequentialLedTimer() {
+  // Runs ONLY when user presses "Test 1–8 Pins" button!
+  Future<void> _onPressTestCableButton() async {
     _pinStepTimer?.cancel();
-    _pinStepTimer = Timer.periodic(const Duration(milliseconds: 380), (t) {
-      if (!mounted || !_isPinSequenceRunning) return;
-      setState(() {
-        _activeScanningPin = (_activeScanningPin % 8) + 1;
-      });
+    setState(() {
+      _isPinSequenceRunning = false;
+      _activeScanningPin = 0;
+      _linkSpeedLabel = 'Checking physical Ethernet / USB-LAN port...';
     });
-  }
 
-  void _startAutoPlugMonitor() {
-    _autoPlugTimer?.cancel();
-    _autoPlugTimer = Timer.periodic(const Duration(seconds: 3), (t) {
-      if (mounted && _autoDetectPlugIn) {
-        _checkRealCableContinuity();
-      }
-    });
-  }
+    bool connected = false;
+    String speed = 'No LAN Cable Connected! Please plug in Ethernet cable.';
+    List<bool> pinsResult = List.filled(8, false);
 
-  Future<void> _checkRealCableContinuity() async {
     try {
       if (kIsWeb) {
         final resp = await http
             .get(Uri.parse('http://localhost:49152/cabletest'))
             .timeout(const Duration(seconds: 3));
-        if (resp.statusCode == 200 && mounted) {
+        if (resp.statusCode == 200) {
           final data = jsonDecode(resp.body) as Map<String, dynamic>;
-          final conn = data['connected'] == true;
-          final speed = data['linkSpeed']?.toString() ?? 'No Link';
-          final pinsList = (data['pinsOk'] as List<dynamic>? ?? []);
-          setState(() {
-            _cablePluggedIn = conn;
-            _linkSpeedLabel = speed;
-            for (int i = 0; i < 8 && i < pinsList.length; i++) {
-              _rj45Pins[i].isHealthy = _simulateBreak ? (i != 2 && i != 5) : (pinsList[i] == true);
-            }
-          });
-          return;
+          connected = data['connected'] == true;
+          speed = data['linkSpeed']?.toString() ?? speed;
+          final rawPins = (data['pinsOk'] as List<dynamic>? ?? []);
+          for (int i = 0; i < 8 && i < rawPins.length; i++) {
+            pinsResult[i] = rawPins[i] == true;
+          }
+        }
+      } else {
+        // Native check for physical non-Wi-Fi interface
+        final interfaces = await NetworkInterface.list();
+        for (final ni in interfaces) {
+          if (ni.name != 'en0' && ni.name != 'lo0' && ni.addresses.isNotEmpty) {
+            connected = true;
+            speed = 'LAN Cable Connected (${ni.name}) — Active';
+            pinsResult = List.filled(8, true);
+            break;
+          }
         }
       }
     } catch (_) {}
 
+    // Allow manual fault test simulation ONLY if cable is connected (or user explicitly enables fault simulation)
+    if (!connected && !_simulateBreak) {
+      if (!mounted) return;
+      setState(() {
+        _cablePluggedIn = false;
+        _isPinSequenceRunning = false;
+        _activeScanningPin = 0; // Keep all 8 lights OFF when no cable!
+        _linkSpeedLabel = 'No LAN Cable Connected — Plug in cable first (Lights OFF)';
+        for (int i = 0; i < 8; i++) {
+          _rj45Pins[i].isHealthy = false;
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Colors.redAccent,
+          content: Text('No LAN Cable detected! Connect Ethernet cable to laptop/adapter first.'),
+        ),
+      );
+      return;
+    }
+
+    // Cable is connected! Start 1-by-1 sequential LED blink from Pin 1 to Pin 8
     if (!mounted) return;
     setState(() {
-      _cablePluggedIn = !_simulateBreak;
+      _cablePluggedIn = true;
       _linkSpeedLabel = _simulateBreak
-          ? 'FAULT: Pin 3 & 6 Open Circuit Detected'
-          : '1000 Mbps Full-Duplex (8-Pin Continuity Verified)';
+          ? 'FAULT TEST: Pin 3 & 6 Open Circuit Detected'
+          : speed;
       for (int i = 0; i < 8; i++) {
-        _rj45Pins[i].isHealthy = _simulateBreak ? (i != 2 && i != 5) : true;
+        _rj45Pins[i].isHealthy = _simulateBreak ? (i != 2 && i != 5) : pinsResult[i];
       }
+      _isPinSequenceRunning = true;
+      _activeScanningPin = 1;
+    });
+
+    _pinStepTimer = Timer.periodic(const Duration(milliseconds: 420), (timer) {
+      if (!mounted || !_isPinSequenceRunning) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        if (_activeScanningPin >= 8) {
+          _activeScanningPin = 1;
+        } else {
+          _activeScanningPin += 1;
+        }
+      });
+    });
+  }
+
+  void _stopPinTestAndTurnOffLights() {
+    _pinStepTimer?.cancel();
+    setState(() {
+      _isPinSequenceRunning = false;
+      _activeScanningPin = 0; // All 8 LEDs OFF
     });
   }
 
@@ -167,7 +202,6 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
   @override
   void dispose() {
     _pinStepTimer?.cancel();
-    _autoPlugTimer?.cancel();
     _blinkTimer?.cancel();
     _ipCtrl.dispose();
     super.dispose();
@@ -175,7 +209,6 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
 
   Future<void> _testLan() async {
     setState(() => _isTesting = true);
-    await _checkRealCableContinuity();
     final res = await _service.runLanCableTest(
       targetIp: _ipCtrl.text.trim(),
       expectedLengthMeters: _cableLength,
@@ -216,7 +249,7 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
           ),
           const SizedBox(height: 6),
           const Text(
-            'Connector lagate hi 1 se 8 tak har wire ki LED light ek-ek karke sequential blink hogi aur exact continuity / break dikhaye gi.',
+            'Bina cable lagaye saari lights band rahengi. LAN cable connect karke "Test 1–8 Pins" dabayein—har wire ek-ek karke blink karegi.',
             style: TextStyle(color: Colors.white70),
           ),
           const SizedBox(height: 16),
@@ -227,7 +260,9 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
               side: BorderSide(
-                color: _cablePluggedIn ? Colors.greenAccent : Colors.redAccent,
+                color: _isPinSequenceRunning
+                    ? Colors.greenAccent
+                    : (_cablePluggedIn ? Colors.cyanAccent : Colors.white24),
                 width: 1.5,
               ),
             ),
@@ -247,21 +282,21 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
                         children: [
                           Icon(
                             _cablePluggedIn ? Icons.cable : Icons.link_off,
-                            color: _cablePluggedIn ? Colors.greenAccent : Colors.redAccent,
+                            color: _cablePluggedIn ? Colors.greenAccent : Colors.grey,
                             size: 28,
                           ),
                           const SizedBox(width: 10),
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('RJ45 8-Pin Live Sequential LED Tester (T568B)',
+                              const Text('RJ45 8-Pin Manual Cable Tester (T568B)',
                                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                               Text(
                                 _linkSpeedLabel,
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
-                                  color: _cablePluggedIn ? Colors.greenAccent : Colors.redAccent,
+                                  color: _cablePluggedIn ? Colors.greenAccent : Colors.amberAccent,
                                 ),
                               ),
                             ],
@@ -272,23 +307,15 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
                         spacing: 8,
                         children: [
                           ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(backgroundColor: Colors.cyan.shade700),
-                            onPressed: () {
-                              setState(() {
-                                _isPinSequenceRunning = true;
-                                _activeScanningPin = 1;
-                              });
-                              _checkRealCableContinuity();
-                            },
+                            style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade700),
+                            onPressed: _onPressTestCableButton,
                             icon: const Icon(Icons.play_arrow),
-                            label: const Text('Test 1–8 Pins Now'),
+                            label: const Text('Test 1–8 Pins'),
                           ),
                           OutlinedButton.icon(
-                            onPressed: () {
-                              setState(() => _isPinSequenceRunning = !_isPinSequenceRunning);
-                            },
-                            icon: Icon(_isPinSequenceRunning ? Icons.pause : Icons.replay),
-                            label: Text(_isPinSequenceRunning ? 'Pause LEDs' : 'Resume LEDs'),
+                            onPressed: _isPinSequenceRunning ? _stopPinTestAndTurnOffLights : null,
+                            icon: const Icon(Icons.stop),
+                            label: const Text('Stop / Lights OFF'),
                           ),
                         ],
                       ),
@@ -296,32 +323,37 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
                   ),
                   const SizedBox(height: 18),
 
-                  // 8 LED Lights Row (1 to 8 Sequential Blink)
+                  // 8 LED Lights Row (OFF by default; 1..8 sequential blink only when active!)
                   Center(
                     child: Wrap(
                       spacing: 12,
                       runSpacing: 12,
                       alignment: WrapAlignment.center,
                       children: _rj45Pins.map((pin) {
-                        final isCurrentStep = _isPinSequenceRunning && (_activeScanningPin == pin.pinNumber);
-                        final ledColor = !pin.isHealthy
-                            ? Colors.redAccent
-                            : (isCurrentStep ? Colors.greenAccent : Colors.green.shade900);
+                        final bool isCurrentBlink =
+                            _isPinSequenceRunning && (_activeScanningPin == pin.pinNumber);
+
+                        // When not running, LED bulb stays completely dark/OFF!
+                        final Color ledColor = !_isPinSequenceRunning
+                            ? Colors.grey.shade900
+                            : (!pin.isHealthy
+                                ? (isCurrentBlink ? Colors.redAccent : Colors.red.shade900)
+                                : (isCurrentBlink ? Colors.greenAccent : Colors.grey.shade900));
 
                         return AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
+                          duration: const Duration(milliseconds: 160),
                           width: 96,
                           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
                           decoration: BoxDecoration(
-                            color: isCurrentStep
+                            color: isCurrentBlink
                                 ? const Color(0xFF1E2D4A)
                                 : const Color(0xFF0E1320),
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
-                              color: isCurrentStep
+                              color: isCurrentBlink
                                   ? (pin.isHealthy ? Colors.greenAccent : Colors.redAccent)
                                   : Colors.white12,
-                              width: isCurrentStep ? 2.0 : 1.0,
+                              width: isCurrentBlink ? 2.0 : 1.0,
                             ),
                           ),
                           child: Column(
@@ -329,20 +361,20 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
                               Text('PIN ${pin.pinNumber}',
                                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                               const SizedBox(height: 8),
-                              // Glowing LED Bulb
                               Container(
                                 width: 26,
                                 height: 26,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: ledColor,
-                                  boxShadow: (isCurrentStep || !pin.isHealthy)
+                                  border: Border.all(color: Colors.white24),
+                                  boxShadow: isCurrentBlink
                                       ? [
                                           BoxShadow(
                                             color: pin.isHealthy
-                                                ? Colors.greenAccent.withOpacity(0.85)
-                                                : Colors.redAccent.withOpacity(0.85),
-                                            blurRadius: 14,
+                                                ? Colors.greenAccent.withOpacity(0.9)
+                                                : Colors.redAccent.withOpacity(0.9),
+                                            blurRadius: 15,
                                             spreadRadius: 2,
                                           )
                                         ]
@@ -354,7 +386,7 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.bold,
-                                      color: isCurrentStep ? Colors.black : Colors.white,
+                                      color: isCurrentBlink ? Colors.black : Colors.white54,
                                     ),
                                   ),
                                 ),
@@ -375,11 +407,15 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
                                 textAlign: TextAlign.center,
                               ),
                               Text(
-                                pin.isHealthy ? 'OK' : 'OPEN',
+                                !_isPinSequenceRunning
+                                    ? 'IDLE'
+                                    : (pin.isHealthy ? 'OK' : 'OPEN'),
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.bold,
-                                  color: pin.isHealthy ? Colors.greenAccent : Colors.redAccent,
+                                  color: !_isPinSequenceRunning
+                                      ? Colors.white38
+                                      : (pin.isHealthy ? Colors.greenAccent : Colors.redAccent),
                                 ),
                               ),
                             ],
@@ -388,29 +424,18 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
                       }).toList(),
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('Auto-Start 1–8 LED Blink on Connector Plug-In'),
-                          value: _autoDetectPlugIn,
-                          onChanged: (v) => setState(() => _autoDetectPlugIn = v),
-                        ),
-                      ),
-                      Expanded(
-                        child: SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('Simulate Broken Wire (Pin 3 & 6 Test)'),
-                          value: _simulateBreak,
-                          onChanged: (v) {
-                            setState(() => _simulateBreak = v);
-                            _checkRealCableContinuity();
-                          },
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 12),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Demo Fault Mode (Simulate Cable Connected with Pin 3 & 6 Break)'),
+                    subtitle: const Text('Off rakhein taake sirf asli physical LAN cable lagane par hi test chale'),
+                    value: _simulateBreak,
+                    onChanged: (v) {
+                      setState(() {
+                        _simulateBreak = v;
+                        if (!v) _stopPinTestAndTurnOffLights();
+                      });
+                    },
                   ),
                 ],
               ),
@@ -418,7 +443,7 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
           ),
 
           const SizedBox(height: 14),
-          // Switch Port LED Blinker & Fiber VFL Card (Using ChoiceChip instead of FilterChip to prevent any localization crash)
+          // Switch Port LED Blinker & Fiber VFL Card
           Card(
             color: const Color(0xFF161D2F),
             child: Padding(

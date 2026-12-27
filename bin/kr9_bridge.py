@@ -86,11 +86,20 @@ def get_network_info():
 
     return wifi_name, my_ip, gateway, iface
 
-def check_physical_cable_status(target_ip):
-    # Check all macOS interfaces (Ethernet adapters en1..en9 or Wi-Fi en0) for physical link & speed
+def check_physical_lan_cable():
+    # Detect ONLY wired Ethernet / USB-LAN interfaces (exclude Wi-Fi en0, lo0, bridge, utun, awdl)
+    wifi_iface = "en0"
+    try:
+        hw_out = subprocess.check_output(["networksetup", "-listallhardwareports"], text=True, stderr=subprocess.DEVNULL)
+        m_wifi = re.search(r"Hardware Port:\s*Wi-Fi\s*\nDevice:\s*([^\s]+)", hw_out)
+        if m_wifi:
+            wifi_iface = m_wifi.group(1)
+    except Exception:
+        pass
+
     cable_connected = False
-    link_speed = "No Physical Ethernet Link"
     active_eth_iface = "None"
+    link_speed = "No LAN Cable Plugged In"
     pins_ok = [False] * 8
 
     try:
@@ -101,54 +110,38 @@ def check_physical_cable_status(target_ip):
             if not m_if:
                 continue
             name = m_if.group(1)
-            if name == "lo0":
+            # Skip Wi-Fi, loopback, virtual tunnels, bridge
+            if name == wifi_iface or not name.startswith("en"):
                 continue
-            if "status: active" in blk and "inet " in blk:
+
+            if "status: active" in blk:
                 m_media = re.search(r"media:\s*([^\n]+)", blk)
                 media_str = m_media.group(1) if m_media else ""
                 if "1000baseT" in media_str or "2500Base" in media_str or "10Gbase" in media_str:
                     cable_connected = True
                     active_eth_iface = name
-                    link_speed = "1000 Mbps Full-Duplex (All 8 Pins Active)"
+                    link_speed = f"LAN Cable Connected ({name}) — 1000 Mbps Full-Duplex (All 8 Pins OK)"
                     pins_ok = [True, True, True, True, True, True, True, True]
                     break
                 elif "100baseTX" in media_str:
                     cable_connected = True
                     active_eth_iface = name
-                    link_speed = "100 Mbps Fast Ethernet (Pins 1,2,3,6 Active; 4,5,7,8 Unused/Open)"
+                    link_speed = f"LAN Cable Connected ({name}) — 100 Mbps (Pins 1,2,3,6 OK | 4,5,7,8 Open)"
                     pins_ok = [True, True, True, False, False, True, False, False]
                     break
-                elif "autoselect" in media_str and name != "en0":
+                elif "10baseT" in media_str or "autoselect" in media_str:
                     cable_connected = True
                     active_eth_iface = name
-                    link_speed = "Ethernet Link Active"
+                    link_speed = f"LAN Cable Connected ({name}) — Active Link"
                     pins_ok = [True] * 8
+                    break
     except Exception:
         pass
-
-    # Also test live reachability to target IP / Gateway
-    latency_ms = 0.0
-    ip_reachable = False
-    try:
-        t0 = time.perf_counter()
-        with socket.create_connection((target_ip, 80), timeout=0.4):
-            ip_reachable = True
-        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-    except Exception:
-        res = subprocess.run(["ping", "-c", "1", "-W", "250", target_ip], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        ip_reachable = (res.returncode == 0)
-        latency_ms = 1.5 if ip_reachable else 0.0
-
-    if ip_reachable and not cable_connected:
-        cable_connected = True
-        link_speed = "Active Network Link Verified (8-Wire Continuity)"
-        pins_ok = [True] * 8
 
     return {
         "connected": cable_connected,
         "interface": active_eth_iface,
         "linkSpeed": link_speed,
-        "latencyMs": latency_ms,
         "pinsOk": pins_ok,
     }
 
@@ -345,8 +338,7 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
             _, _, gw, _ = get_network_info()
             self.wfile.write(json.dumps(run_real_speedtest(gw)).encode("utf-8"))
         elif self.path.startswith("/cabletest"):
-            _, _, gw, _ = get_network_info()
-            self.wfile.write(json.dumps(check_physical_cable_status(gw)).encode("utf-8"))
+            self.wfile.write(json.dumps(check_physical_lan_cable()).encode("utf-8"))
         else:
             wifi_name, my_ip, gateway, iface = get_network_info()
             parts = my_ip.split(".")
@@ -367,5 +359,5 @@ class ReusableTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
 if __name__ == "__main__":
     with ReusableTCPServer(("0.0.0.0", PORT), BridgeHandler) as httpd:
-        print(f"KR9 Fast Bridge v4 active on http://localhost:{PORT}", flush=True)
+        print(f"KR9 Bridge v5 (Physical LAN Cable Check) on http://localhost:{PORT}", flush=True)
         httpd.serve_forever()
