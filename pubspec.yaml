@@ -1,0 +1,27 @@
+name: kr9_config_tools_pro
+description: KR9 Config Tools Pro - Universal CCTV Discovery, Multi-Brand VMS & Cable Fault Analyzer
+publish_to: 'none'
+version: 2.0.0+1
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  http: ^1.2.2
+  shared_preferences: ^2.3.2
+  network_info_plus: ^6.0.1
+  url_launcher: ^6.3.0
+  qr_flutter: ^4.1.0
+
+  material_ui: any
+  camera: ^0.12.2
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
