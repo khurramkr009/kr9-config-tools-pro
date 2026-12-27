@@ -1,6 +1,6 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'models/discovered_device.dart';
 import 'services/universal_discovery_service.dart';
@@ -22,16 +22,15 @@ class KR9ConfigToolsProApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'KR9 Config Tools Pro v4.1.1',
+      title: 'KR9 Config Tools Pro v4.2',
       debugShowCheckedModeBanner: false,
       localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
+        DefaultMaterialLocalizations.delegate,
+        DefaultWidgetsLocalizations.delegate,
+        DefaultCupertinoLocalizations.delegate,
       ],
       supportedLocales: const [
         Locale('en', 'US'),
-        Locale('ar', 'SA'),
       ],
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: const Color(0xFF0E1320),
@@ -135,7 +134,7 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
           children: [
             Icon(Icons.security, color: Color(0xFF00D2FF)),
             SizedBox(width: 10),
-            Text('KR9 Config Tools Pro v4.1.1 — Advanced IP Scanner, Speedometer & CameraView',
+            Text('KR9 Config Tools Pro v4.2 — All-in-One Network, CameraView & Cable Suite',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           ],
         ),
@@ -155,40 +154,48 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
           ),
         ],
       ),
-      body: Material(
-        color: const Color(0xFF0E1320),
-        child: Row(
-          children: [
-            NavigationRail(
-              backgroundColor: const Color(0xFF141B2D),
-              selectedIndex: _selectedIndex,
-              onDestinationSelected: (i) => setState(() => _selectedIndex = i),
-              labelType: NavigationRailLabelType.all,
-              destinations: navItems,
-            ),
-            const VerticalDivider(width: 1),
-            Expanded(
-              child: IndexedStack(
-                index: _selectedIndex,
-                children: [
-                  _buildToolBoxHome(),
-                  AdvancedIpScannerScreen(
-                    initialDevices: _devices,
-                    wifiSummary: _wifiSummary,
-                    onTriggerRefresh: _loadWifiAndScan,
-                    onOpenCamera: (_) => setState(() => _selectedIndex = 2),
-                  ),
-                  CameraViewScreen(discoveredDevices: _devices),
-                  _buildLiveViewTab(),
-                  _buildPasswordResetTab(),
-                  const CableDiagnosticsScreen(),
-                  const WifiSpeedScreen(),
-                  const SmartLightingScreen(),
-                  _buildCloudPortalTab(),
-                ],
+      body: Localizations.override(
+        context: context,
+        delegates: const [
+          DefaultMaterialLocalizations.delegate,
+          DefaultWidgetsLocalizations.delegate,
+          DefaultCupertinoLocalizations.delegate,
+        ],
+        child: Material(
+          color: const Color(0xFF0E1320),
+          child: Row(
+            children: [
+              NavigationRail(
+                backgroundColor: const Color(0xFF141B2D),
+                selectedIndex: _selectedIndex,
+                onDestinationSelected: (i) => setState(() => _selectedIndex = i),
+                labelType: NavigationRailLabelType.all,
+                destinations: navItems,
               ),
-            ),
-          ],
+              const VerticalDivider(width: 1),
+              Expanded(
+                child: IndexedStack(
+                  index: _selectedIndex,
+                  children: [
+                    _buildToolBoxHome(),
+                    AdvancedIpScannerScreen(
+                      initialDevices: _devices,
+                      wifiSummary: _wifiSummary,
+                      onTriggerRefresh: _loadWifiAndScan,
+                      onOpenCamera: (_) => setState(() => _selectedIndex = 2),
+                    ),
+                    CameraViewScreen(discoveredDevices: _devices),
+                    _buildLiveViewTab(),
+                    _buildPasswordResetTab(),
+                    const CableDiagnosticsScreen(),
+                    const WifiSpeedScreen(),
+                    const SmartLightingScreen(),
+                    _buildCloudPortalTab(),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -213,16 +220,16 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
             children: [
               _toolTile('Advanced IP Scanner', '1..254 Full Subnet Grid, MAC, WoL & Ports',
                   Icons.radar, Colors.cyan, () => setState(() => _selectedIndex = 1)),
-              _toolTile('Speedometer & Wi-Fi', 'Live Needle Speed Gauge & Router Distance',
-                  Icons.speed, Colors.lightBlueAccent, () => setState(() => _selectedIndex = 6)),
               _toolTile('CameraView (Analog + IP)', 'BNC USB Capture Adapter & IP RTSP Tester',
                   Icons.video_camera_back, Colors.tealAccent, () => setState(() => _selectedIndex = 2)),
+              _toolTile('Cable & 1-8 Pin Light', 'RJ45 1-8 Pin LED Sequencer & Fiber VFL',
+                  Icons.cable, Colors.amber, () => setState(() => _selectedIndex = 5)),
+              _toolTile('Speedometer & Wi-Fi', 'Live Needle Speed Gauge & Router Distance',
+                  Icons.speed, Colors.lightBlueAccent, () => setState(() => _selectedIndex = 6)),
               _toolTile('Multi-Grid Matrix', '4-Channel Live Camera Overview',
                   Icons.grid_view, Colors.green, () => setState(() => _selectedIndex = 3)),
               _toolTile('SADP Password Reset', 'QR / XML Key Export & Activation',
                   Icons.lock_reset, Colors.orange, () => setState(() => _selectedIndex = 4)),
-              _toolTile('Cable & Port Light', 'LAN Break, Port LED Blinker & Fiber VFL Light',
-                  Icons.cable, Colors.amber, () => setState(() => _selectedIndex = 5)),
               _toolTile('Smart Lighting & KNX', 'DALI-2, KNX Group Addresses & Scenes',
                   Icons.lightbulb, Colors.yellowAccent, () => setState(() => _selectedIndex = 7)),
               _toolTile('Partner Cloud Portal', 'Brandcity Company & P2P Serial Sync',
