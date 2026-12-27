@@ -3,10 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'models/discovered_device.dart';
 import 'services/universal_discovery_service.dart';
+import 'services/online_update_service.dart';
 import 'screens/cable_diagnostics_screen.dart';
 import 'screens/wifi_speed_screen.dart';
 import 'screens/smart_lighting_screen.dart';
 import 'screens/cameraview_screen.dart';
+import 'screens/advanced_ip_scanner_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,7 +21,7 @@ class KR9ConfigToolsProApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'KR9 Config Tools Pro v3.5',
+      title: 'KR9 Config Tools Pro v4.1',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: const Color(0xFF0E1320),
@@ -41,15 +43,12 @@ class MainDashboardShell extends StatefulWidget {
 }
 
 class _MainDashboardShellState extends State<MainDashboardShell> {
-  int _selectedIndex = 1; // Open directly on IP Scanner so live Wi-Fi devices are visible immediately
+  int _selectedIndex = 1; // Open on Advanced IP Scanner by default
   final _discoveryService = UniversalDiscoveryService();
+  final _updateService = OnlineUpdateService();
   final List<DiscoveredDevice> _devices = [];
   WifiConnectionSummary? _wifiSummary;
   bool _isScanning = false;
-  bool _enableBrandUdp = true;
-  bool _enableOnvifUdp = true;
-  bool _enableTcpSubnet = true;
-  String _brandFilter = 'All';
   DiscoveredDevice? _selectedDevice;
 
   int _cameraCount = 8;
@@ -64,9 +63,7 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
 
   Future<void> _loadWifiAndScan() async {
     final summary = await _discoveryService.getCurrentWifiDetails();
-    if (mounted) {
-      setState(() => _wifiSummary = summary);
-    }
+    if (mounted) setState(() => _wifiSummary = summary);
     await _runScan();
   }
 
@@ -77,9 +74,9 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
       _selectedDevice = null;
     });
     await for (final dev in _discoveryService.startFullNetworkScan(
-      enableBrandUdp: _enableBrandUdp,
-      enableOnvifUdp: _enableOnvifUdp,
-      enableTcpSubnet: _enableTcpSubnet,
+      enableBrandUdp: true,
+      enableOnvifUdp: true,
+      enableTcpSubnet: true,
     )) {
       if (!mounted) return;
       setState(() {
@@ -87,21 +84,36 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
         _selectedDevice ??= dev;
       });
     }
-    if (mounted) {
-      setState(() => _isScanning = false);
-    }
+    if (mounted) setState(() => _isScanning = false);
+  }
+
+  Future<void> _checkOnlineUpdateDialog() async {
+    final info = await _updateService.checkForOnlineUpdate();
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(info.hasUpdate
+            ? 'New Update Available: v${info.latestVersion}'
+            : 'KR9 Config Tools Pro v${info.currentVersion}'),
+        content: Text(info.releaseNotes),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     const navItems = [
       NavigationRailDestination(icon: Icon(Icons.dashboard), label: Text('ToolBox')),
-      NavigationRailDestination(icon: Icon(Icons.radar), label: Text('IP Scanner')),
+      NavigationRailDestination(icon: Icon(Icons.radar), label: Text('Adv IP Scan')),
       NavigationRailDestination(icon: Icon(Icons.video_camera_back), label: Text('CameraView')),
       NavigationRailDestination(icon: Icon(Icons.grid_view), label: Text('Multi-Grid')),
       NavigationRailDestination(icon: Icon(Icons.lock_reset), label: Text('SADP Reset')),
       NavigationRailDestination(icon: Icon(Icons.cable), label: Text('Cable & Light')),
-      NavigationRailDestination(icon: Icon(Icons.speed), label: Text('Wi-Fi & Speed')),
+      NavigationRailDestination(icon: Icon(Icons.speed), label: Text('Speedometer')),
       NavigationRailDestination(icon: Icon(Icons.lightbulb), label: Text('Smart KNX')),
       NavigationRailDestination(icon: Icon(Icons.cloud_sync), label: Text('Cloud Portal')),
     ];
@@ -113,16 +125,21 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
           children: [
             Icon(Icons.security, color: Color(0xFF00D2FF)),
             SizedBox(width: 10),
-            Text('KR9 Config Tools Pro v3.5 — Live Wi-Fi Scanner, CameraView & Cable Light',
+            Text('KR9 Config Tools Pro v4.1 — Advanced IP Scanner, Speedometer & CameraView',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           ],
         ),
         actions: [
+          TextButton.icon(
+            onPressed: _checkOnlineUpdateDialog,
+            icon: const Icon(Icons.system_update, color: Colors.cyanAccent, size: 18),
+            label: const Text('Check Update', style: TextStyle(color: Colors.cyanAccent)),
+          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Chip(
               backgroundColor: Colors.green.withOpacity(0.2),
-              label: Text('${_devices.length} Connected Devices',
+              label: Text('${_devices.length} Alive IPs',
                   style: const TextStyle(color: Colors.greenAccent)),
             ),
           ),
@@ -143,7 +160,12 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
               index: _selectedIndex,
               children: [
                 _buildToolBoxHome(),
-                _buildScannerTab(),
+                AdvancedIpScannerScreen(
+                  initialDevices: _devices,
+                  wifiSummary: _wifiSummary,
+                  onTriggerRefresh: _loadWifiAndScan,
+                  onOpenCamera: (_) => setState(() => _selectedIndex = 2),
+                ),
                 CameraViewScreen(discoveredDevices: _devices),
                 _buildLiveViewTab(),
                 _buildPasswordResetTab(),
@@ -169,15 +191,17 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('KR9 Unified CCTV, Wi-Fi Host Scanner, CameraView & Cable Suite',
+          const Text('KR9 Unified Security, Advanced IP Scanner & Speedometer Suite',
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
           const SizedBox(height: 16),
           Wrap(
             spacing: 14,
             runSpacing: 14,
             children: [
-              _toolTile('Wi-Fi & IP Scanner', 'All Connected Mobiles, PCs, Routers & Cameras',
+              _toolTile('Advanced IP Scanner', '1..254 Full Subnet Grid, MAC, WoL & Ports',
                   Icons.radar, Colors.cyan, () => setState(() => _selectedIndex = 1)),
+              _toolTile('Speedometer & Wi-Fi', 'Live Needle Speed Gauge & Router Distance',
+                  Icons.speed, Colors.lightBlueAccent, () => setState(() => _selectedIndex = 6)),
               _toolTile('CameraView (Analog + IP)', 'BNC USB Capture Adapter & IP RTSP Tester',
                   Icons.video_camera_back, Colors.tealAccent, () => setState(() => _selectedIndex = 2)),
               _toolTile('Multi-Grid Matrix', '4-Channel Live Camera Overview',
@@ -186,8 +210,6 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
                   Icons.lock_reset, Colors.orange, () => setState(() => _selectedIndex = 4)),
               _toolTile('Cable & Port Light', 'LAN Break, Port LED Blinker & Fiber VFL Light',
                   Icons.cable, Colors.amber, () => setState(() => _selectedIndex = 5)),
-              _toolTile('Wi-Fi & Speed Test', 'Router Distance (m), dBm & Download/Upload',
-                  Icons.speed, Colors.lightBlueAccent, () => setState(() => _selectedIndex = 6)),
               _toolTile('Smart Lighting & KNX', 'DALI-2, KNX Group Addresses & Scenes',
                   Icons.lightbulb, Colors.yellowAccent, () => setState(() => _selectedIndex = 7)),
               _toolTile('Partner Cloud Portal', 'Brandcity Company & P2P Serial Sync',
@@ -252,149 +274,6 @@ class _MainDashboardShellState extends State<MainDashboardShell> {
             Text(sub, style: const TextStyle(fontSize: 12, color: Colors.white60)),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildScannerTab() {
-    final filtered = _brandFilter == 'All'
-        ? _devices
-        : _devices
-            .where((d) =>
-                d.brand.toLowerCase().contains(_brandFilter.toLowerCase()) ||
-                d.deviceType.toLowerCase().contains(_brandFilter.toLowerCase()))
-            .toList();
-
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Active Wi-Fi Network Banner (Laptop ka current Wi-Fi, My IP, Gateway, Total IPs)
-          if (_wifiSummary != null)
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF162238),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.cyanAccent.withOpacity(0.4)),
-              ),
-              child: Wrap(
-                spacing: 24,
-                runSpacing: 8,
-                children: [
-                  Text('📶 Current Wi-Fi: ${_wifiSummary!.wifiName}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.cyanAccent)),
-                  Text('💻 Laptop IP: ${_wifiSummary!.myIp}'),
-                  Text('🌐 Router Gateway: ${_wifiSummary!.gatewayIp}'),
-                  Text('📱 Total Active IPs Found: ${_devices.length}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.greenAccent)),
-                ],
-              ),
-            ),
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              ElevatedButton.icon(
-                onPressed: _isScanning ? null : _loadWifiAndScan,
-                icon: const Icon(Icons.refresh),
-                label: Text(_isScanning ? 'Scanning Wi-Fi & Subnet...' : 'Scan All Wi-Fi Devices'),
-              ),
-              FilterChip(
-                label: const Text('Brand UDP (37020/37810)'),
-                selected: _enableBrandUdp,
-                onSelected: (v) => setState(() => _enableBrandUdp = v),
-              ),
-              FilterChip(
-                label: const Text('ONVIF (3702)'),
-                selected: _enableOnvifUdp,
-                onSelected: (v) => setState(() => _enableOnvifUdp = v),
-              ),
-              FilterChip(
-                label: const Text('TCP Port Scan'),
-                selected: _enableTcpSubnet,
-                onSelected: (v) => setState(() => _enableTcpSubnet = v),
-              ),
-              DropdownButton<String>(
-                value: _brandFilter,
-                items: ['All', 'Router', 'Client', 'Hikvision', 'Dahua', 'EZVIZ', 'Uniview']
-                    .map((b) => DropdownMenuItem(value: b, child: Text(b)))
-                    .toList(),
-                onChanged: (v) => setState(() => _brandFilter = v ?? 'All'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Expanded(
-            child: filtered.isEmpty
-                ? Center(
-                    child: Text(
-                      _isScanning
-                          ? 'Wi-Fi ke saare connected mobiles, laptops, routers aur cameras scan ho rahe hain...'
-                          : 'Is filter mein koi device nahi mila. Dropdown mein "All" select karke Scan dabayein.',
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                  )
-                : ListView.builder(
-                    itemCount: filtered.length,
-                    itemBuilder: (context, index) {
-                      final d = filtered[index];
-                      final icon = d.deviceType == 'Router'
-                          ? Icons.router
-                          : (d.deviceType == 'Client' ? Icons.devices : Icons.videocam);
-                      return Card(
-                        color: const Color(0xFF161D2F),
-                        child: ListTile(
-                          leading: Icon(
-                            icon,
-                            color: d.isActivated ? Colors.greenAccent : Colors.orangeAccent,
-                          ),
-                          title: Text(
-                            '${d.hostName}  •  IP: ${d.ip}  (${d.brand})',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          subtitle: Text(
-                            'MAC: ${d.mac}  |  Type: ${d.model}  |  Ports: ${d.openPorts.isEmpty ? "Standard Client" : d.openPorts.join(", ")}',
-                          ),
-                          trailing: Wrap(
-                            spacing: 8,
-                            children: [
-                              Chip(
-                                label: Text(d.isActivated ? 'Online' : 'Inactive'),
-                                backgroundColor: d.isActivated
-                                    ? Colors.green.withOpacity(0.2)
-                                    : Colors.orange.withOpacity(0.25),
-                              ),
-                              if (d.deviceType == 'IPC' || d.deviceType == 'NVR')
-                                IconButton(
-                                  tooltip: 'Open in CameraView',
-                                  icon: const Icon(Icons.play_circle_fill, color: Colors.cyanAccent),
-                                  onPressed: () => setState(() => _selectedIndex = 2),
-                                ),
-                              IconButton(
-                                tooltip: 'Copy IP & MAC',
-                                icon: const Icon(Icons.copy, size: 18),
-                                onPressed: () {
-                                  Clipboard.setData(
-                                      ClipboardData(text: '${d.hostName} | IP: ${d.ip} | MAC: ${d.mac}'));
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Copied: ${d.ip} (${d.mac})')),
-                                  );
-                                },
-                              ),
-                            ],
-                          ),
-                          onTap: () => setState(() => _selectedDevice = d),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
       ),
     );
   }

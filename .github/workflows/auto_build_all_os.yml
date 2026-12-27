@@ -1,9 +1,12 @@
-name: KR9 Config Tools Pro - Multi-OS Auto Build
+name: KR9 Config Tools Pro - Multi-OS Auto Build & Release
 
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build_android_and_web:
@@ -16,12 +19,14 @@ jobs:
       - run: flutter pub get
       - run: flutter build apk --release
       - run: flutter build web --release
+      - run: zip -r KR9-Web-App.zip build/web
+      - run: cp build/app/outputs/flutter-apk/app-release.apk KR9-Config-Tools-Pro-Android.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: KR9-Android-APK-and-Web
+          name: KR9-Android-and-Web
           path: |
-            build/app/outputs/flutter-apk/app-release.apk
-            build/web
+            KR9-Config-Tools-Pro-Android.apk
+            KR9-Web-App.zip
 
   build_windows:
     runs-on: windows-latest
@@ -32,10 +37,12 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter build windows --release
+      - shell: pwsh
+        run: Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath KR9-Config-Tools-Pro-Windows.zip
       - uses: actions/upload-artifact@v4
         with:
           name: KR9-Windows-EXE
-          path: build/windows/x64/runner/Release
+          path: KR9-Config-Tools-Pro-Windows.zip
 
   build_macos:
     runs-on: macos-latest
@@ -46,7 +53,33 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter build macos --release
+      - run: zip -r KR9-Config-Tools-Pro-macOS.zip build/macos/Build/Products/Release/kr9_config_tools_pro.app
       - uses: actions/upload-artifact@v4
         with:
           name: KR9-macOS-App
-          path: build/macos/Build/Products/Release/kr9_config_tools_pro.app
+          path: KR9-Config-Tools-Pro-macOS.zip
+
+  publish_release:
+    needs: [build_android_and_web, build_windows, build_macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+      - name: Read Version from version.json
+        id: ver
+        run: echo "VERSION=$(jq -r .version version.json)" >> $GITHUB_OUTPUT
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.VERSION }}
+          name: KR9 Config Tools Pro v${{ steps.ver.outputs.VERSION }}
+          body: |
+            Automated Multi-OS Release for **KR9 Config Tools Pro**:
+            - **Windows (x64):** `KR9-Config-Tools-Pro-Windows.zip`
+            - **macOS:** `KR9-Config-Tools-Pro-macOS.zip`
+            - **Android:** `KR9-Config-Tools-Pro-Android.apk`
+            - **Web:** `KR9-Web-App.zip`
+          files: release_assets/*

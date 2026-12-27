@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:camera/camera.dart';
 import '../models/discovered_device.dart';
@@ -214,7 +214,7 @@ class _CameraViewScreenState extends State<CameraViewScreen> {
                           style: TextStyle(fontSize: 12, color: Colors.cyanAccent)),
                       const SizedBox(height: 6),
                       DropdownButtonFormField<int>(
-                        value: _selectedUsbIndex,
+                        initialValue: _selectedUsbIndex,
                         isExpanded: true,
                         decoration: const InputDecoration(
                           border: OutlineInputBorder(),
@@ -242,7 +242,7 @@ class _CameraViewScreenState extends State<CameraViewScreen> {
                         style: TextStyle(fontSize: 12, color: Colors.cyanAccent)),
                     const SizedBox(height: 6),
                     DropdownButtonFormField<String>(
-                      value: _analogFormat,
+                      initialValue: _analogFormat,
                       isExpanded: true,
                       decoration: const InputDecoration(
                         border: OutlineInputBorder(),
@@ -285,7 +285,7 @@ class _CameraViewScreenState extends State<CameraViewScreen> {
             decoration: BoxDecoration(
               color: Colors.black,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.cyanAccent.withOpacity(0.5), width: 1.5),
+              border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.5), width: 1.5),
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(12),
@@ -499,7 +499,7 @@ class _CameraViewScreenState extends State<CameraViewScreen> {
                   decoration: BoxDecoration(
                     color: Colors.black,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.greenAccent.withOpacity(0.5)),
+                    border: Border.all(color: Colors.greenAccent.withValues(alpha: 0.5)),
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(12),
@@ -567,7 +567,7 @@ class _CrosshairGridPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = Colors.cyanAccent.withOpacity(0.25)
+      ..color = Colors.cyanAccent.withValues(alpha: 0.25)
       ..strokeWidth = 1.0;
 
     canvas.drawLine(Offset(size.width / 3, 0), Offset(size.width / 3, size.height), paint);
@@ -576,7 +576,7 @@ class _CrosshairGridPainter extends CustomPainter {
     canvas.drawLine(Offset(0, 2 * size.height / 3), Offset(size.width, 2 * size.height / 3), paint);
 
     final centerPaint = Paint()
-      ..color = Colors.redAccent.withOpacity(0.6)
+      ..color = Colors.redAccent.withValues(alpha: 0.6)
       ..strokeWidth = 1.5;
     final cx = size.width / 2;
     final cy = size.height / 2;

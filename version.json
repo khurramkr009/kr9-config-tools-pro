@@ -1,5 +1,5 @@
 {
-  "version": "4.0.0",
+  "version": "4.1.0",
   "release_date": "2026-12-27",
-  "notes": "Added Real Wi-Fi Modem ARP Scanner, Local Chrome Bridge, CameraView BNC/IP Tester, Cable Port LED Blinker & Online Auto-Updater."
+  "notes": "v4.1.0: Added Advanced IP Scanner 1..254 Grid with Wake-on-LAN, Live Needle Speedometer Gauge, and GitHub Releases Auto-Publisher."
 }

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../services/cable_diagnostics_service.dart';
 
 class CableDiagnosticsScreen extends StatefulWidget {
@@ -363,7 +363,7 @@ class _CableDiagnosticsScreenState extends State<CableDiagnosticsScreen> {
               children: [
                 Chip(label: Text('Total Span: ${r.totalDistanceMeters} m')),
                 Chip(
-                  backgroundColor: hasFault ? Colors.red.withOpacity(0.25) : Colors.green.withOpacity(0.2),
+                  backgroundColor: hasFault ? Colors.red.withValues(alpha: 0.25) : Colors.green.withValues(alpha: 0.2),
                   label: Text(hasFault
                       ? 'Estimated Fault Point: ${r.faultDistanceMeters} m'
                       : 'Fault Point: None (0 m)'),
